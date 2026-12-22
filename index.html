@@ -84,6 +84,9 @@
       <button class="act" id="actExtractDomain">Extract domain</button>
       <button class="act" id="actCopyUrl">Copy URL</button>
     </div>
+    <div id="nameQuick" style="display:none;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:2px 0;margin:2px 0">
+      <button class="act" id="actAsUsername">Search as username</button>
+    </div>
     <button class="act" id="actEdit">Edit text</button>
     <button class="act" id="actComment">Comment on the canvas</button>
     <button class="act" id="actSource">Data source</button>
@@ -240,8 +243,14 @@ function openCtx(nodeId, x, y) {
   if (!ctxNode) return;
   document.querySelectorAll("#ctx .sub").forEach(s => s.classList.remove("open"));
   const compat = tools.filter(t => (t.accepts || []).includes(ctxNode.type));
+  const doneTools = new Set(jobs.filter(j => j.node_id === ctxNode.id && j.status === "done").map(j => j.tool));
   $("subCheck").innerHTML = compat.length
-    ? compat.map(t => `<label style="display:block"><input type="checkbox" value="${t.name}" checked> ${t.name}</label>`).join("") +
+    ? compat.map(t => {
+        const noKey = t.configured === false;
+        const ran = doneTools.has(t.name);
+        const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
+        return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
+      }).join("") +
       `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
     : `<span class="muted">no tool for ${ctxNode.type}</span>`;
   if ($("runChecksBtn")) {
@@ -273,6 +282,7 @@ function openCtx(nodeId, x, y) {
   });
   const ctx = $("ctx");
   $("urlQuick").style.display = (ctxNode.type === "profile_url" || ctxNode.type === "url") ? "block" : "none";
+  $("nameQuick").style.display = (ctxNode.type === "display_name" || ctxNode.type === "person") ? "block" : "none";
   ctx.style.left = Math.min(x, window.innerWidth - 250) + "px";
   ctx.style.top = Math.min(y, window.innerHeight - 300) + "px";
   ctx.style.display = "block";
@@ -318,6 +328,15 @@ $("actExtractDomain").onclick = async () => {
   } catch (err) {
     status("invalid url");
   }
+};
+$("actAsUsername").onclick = async () => {
+  const guess = String(ctxNode.value || "").split("·")[0].trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9._-]/g, "").toLowerCase();
+  const handle = prompt("Username to pivot:", guess);
+  if (!handle) return;
+  const u = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: handle }) });
+  await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: ctxNode.id, target_id: u.id, edge_type: "REGISTERED_WITH" }) });
+  $("ctx").style.display = "none";
+  await loadCase();
 };
 $("actEdit").onclick = async () => {
   const label = prompt("Edit text:", ctxNode.label || ctxNode.value);

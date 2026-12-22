@@ -42,6 +42,8 @@ class ToolRunner:
         for manifest_path in sorted(self.tools_dir.glob("*/manifest.json")):
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
             data.setdefault("name", manifest_path.parent.name)
+            env_key = data.get("env_key", "")
+            data["configured"] = data.get("mode") != "byok" or bool(env_key and os.getenv(env_key))
             items.append(data)
         return items
 
