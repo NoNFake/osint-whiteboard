@@ -97,6 +97,29 @@ class ClipIn(BaseModel):
     commit: bool = False
 
 
+class PositionItem(BaseModel):
+    id: int
+    kind: str = "node"
+    x: float
+    y: float
+    pinned: bool = True
+
+
+class PositionsIn(BaseModel):
+    items: list[PositionItem]
+
+
+class NodeTypeIn(BaseModel):
+    type: str
+
+
+class DrawingIn(BaseModel):
+    case_id: int
+    color: str = "#E4E4E7"
+    width: float = 2.0
+    points_json: str
+
+
 @app.get("/")
 async def index() -> FileResponse:
     p = Path("index.html")
@@ -184,6 +207,46 @@ async def rollback_job(job_id: int) -> dict[str, int]:
 @app.get("/api/events")
 async def events() -> StreamingResponse:
     return StreamingResponse(bus.stream(), media_type="text/event-stream")
+
+
+@app.patch("/api/nodes/positions")
+async def save_positions(body: PositionsIn) -> dict[str, int]:
+    count = await db.save_positions([it.model_dump() for it in body.items])
+    return {"updated": count}
+
+
+@app.patch("/api/nodes/{node_id}/type")
+async def patch_node_type(node_id: int, body: NodeTypeIn) -> dict[str, Any]:
+    node = await db.update_node_type(node_id, body.type)
+    if not node:
+        raise HTTPException(status_code=404, detail="Node not found")
+    bus.publish({"type": "node_update", "node_id": node_id})
+    return node
+
+
+@app.delete("/api/nodes/{node_id}")
+async def delete_node(node_id: int) -> dict[str, bool]:
+    deleted = await db.delete_node(node_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Node not found")
+    bus.publish({"type": "node_delete", "node_id": node_id})
+    return {"deleted": True}
+
+
+@app.post("/api/drawings")
+async def create_drawing(body: DrawingIn) -> dict[str, Any]:
+    d = await db.create_drawing(body.case_id, body.color, body.width, body.points_json)
+    bus.publish({"type": "drawing", "case_id": body.case_id, "drawing_id": d["id"]})
+    return d
+
+
+@app.delete("/api/drawings/{drawing_id}")
+async def delete_drawing(drawing_id: int) -> dict[str, bool]:
+    deleted = await db.delete_drawing(drawing_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Drawing not found")
+    bus.publish({"type": "drawing_delete", "drawing_id": drawing_id})
+    return {"deleted": True}
 
 
 @app.patch("/api/nodes/{node_id}")
