@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from contextlib import asynccontextmanager
@@ -79,6 +80,15 @@ class CommentIn(BaseModel):
 class MergeIn(BaseModel):
     source_id: int
     target_id: int
+
+
+class ClipIn(BaseModel):
+    case_id: int
+    url: str
+    title: str = ""
+    html: str = ""
+    text: str = ""
+    commit: bool = False
 
 
 @app.get("/")
@@ -226,3 +236,40 @@ async def read_vault(sha256: str) -> PlainTextResponse:
         raise HTTPException(status_code=404, detail="Artifact not found")
     data = path.read_bytes()[:200_000]
     return PlainTextResponse(data.decode("utf-8", errors="replace"))
+
+
+@app.post("/api/clip")
+async def clip_page(body: ClipIn) -> dict[str, Any]:
+    raw = (body.html or body.text or body.url).encode("utf-8", errors="replace")
+    runner.vault_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(raw).hexdigest()
+    vpath = runner.vault_dir / f"{digest}.bin"
+    vpath.write_bytes(raw)
+
+    iocs = extract_iocs(f"{body.url}\n{body.title}\n{body.text or body.html}")
+    page_node_id = None
+    if body.commit:
+        page_node_id, _ = await db.upsert_node(
+            body.case_id,
+            "url",
+            body.url,
+            label=body.title or body.url,
+            origin_source="clipper",
+            evidence_url=body.url,
+            vault_path=str(vpath),
+            sha256=digest,
+        )
+        for item in iocs:
+            nid, _ = await db.upsert_node(
+                body.case_id,
+                item["type"],
+                item["raw"],
+                origin_source="clipper",
+                evidence_url=body.url,
+                vault_path=str(vpath),
+                sha256=digest,
+            )
+            item["node_id"] = nid
+            await db.add_edge(body.case_id, nid, page_node_id, "MENTIONED_IN", origin_source="clipper", vault_path=str(vpath), sha256=digest)
+        bus.publish({"type": "clip", "case_id": body.case_id, "node_id": page_node_id, "count": len(iocs)})
+    return {"sha256": digest, "vault_path": str(vpath), "page_node_id": page_node_id, "iocs": iocs}
