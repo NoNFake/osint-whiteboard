@@ -345,11 +345,68 @@ class Database:
         await self.db.commit()
         return {"deleted_edges": e_cur.rowcount, "deleted_nodes": n_cur.rowcount}
 
+    async def update_node(
+        self,
+        node_id: int,
+        *,
+        label: str | None = None,
+        confidence: str | None = None,
+        cluster_id: int | None = None,
+        clear_cluster: bool = False,
+    ) -> dict[str, Any] | None:
+        sets: list[str] = []
+        vals: list[Any] = []
+        if label is not None:
+            sets.append("label = ?")
+            vals.append(label)
+        if confidence is not None:
+            sets.append("confidence = ?")
+            vals.append(confidence.lower())
+        if clear_cluster:
+            sets.append("cluster_id = NULL")
+        elif cluster_id is not None:
+            sets.append("cluster_id = ?")
+            vals.append(cluster_id)
+        if sets:
+            vals.append(node_id)
+            await self.db.execute(f"UPDATE nodes SET {', '.join(sets)} WHERE id = ?", vals)
+            await self.db.commit()
+        row = await (await self.db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,))).fetchone()
+        return dict(row) if row else None
+
+    async def create_cluster(self, case_id: int, name: str, color: str = "#71717A") -> dict[str, Any]:
+        ts = utcnow()
+        cur = await self.db.execute(
+            "INSERT INTO clusters(case_id, name, color, created_at) VALUES (?, ?, ?, ?)",
+            (case_id, name, color, ts),
+        )
+        await self.db.commit()
+        return {"id": int(cur.lastrowid), "case_id": case_id, "name": name, "color": color, "created_at": ts}
+
+    async def add_comment(self, case_id: int, node_id: int, text: str) -> dict[str, Any]:
+        ts = utcnow()
+        cur = await self.db.execute(
+            "INSERT INTO comments(case_id, node_id, text, created_at) VALUES (?, ?, ?, ?)",
+            (case_id, node_id, text, ts),
+        )
+        await self.db.commit()
+        return {"id": int(cur.lastrowid), "case_id": case_id, "node_id": node_id, "text": text, "created_at": ts}
+
+    async def delete_edge(self, edge_id: int) -> bool:
+        cur = await self.db.execute("DELETE FROM edges WHERE id = ?", (edge_id,))
+        await self.db.commit()
+        return cur.rowcount > 0
+
+    async def list_cases(self) -> list[dict[str, Any]]:
+        rows = await (await self.db.execute("SELECT * FROM cases ORDER BY id DESC")).fetchall()
+        return [dict(r) for r in rows]
+
     async def get_graph(self, case_id: int) -> dict[str, Any]:
         nodes = [dict(r) for r in await (await self.db.execute("SELECT * FROM nodes WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
         edges = [dict(r) for r in await (await self.db.execute("SELECT * FROM edges WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
         clusters = [dict(r) for r in await (await self.db.execute("SELECT * FROM clusters WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
-        return {"nodes": nodes, "edges": edges, "clusters": clusters}
+        comments = [dict(r) for r in await (await self.db.execute("SELECT * FROM comments WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
+        return {"nodes": nodes, "edges": edges, "clusters": clusters, "comments": comments}
 
     async def list_jobs(self, case_id: int) -> list[dict[str, Any]]:
         rows = await (await self.db.execute("SELECT * FROM jobs WHERE case_id = ? ORDER BY id DESC LIMIT 100", (case_id,))).fetchall()
