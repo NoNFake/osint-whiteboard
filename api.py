@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from core.db import Database
@@ -57,9 +59,44 @@ class JobIn(BaseModel):
     value: str
 
 
+class NodePatch(BaseModel):
+    label: str | None = None
+    confidence: str | None = None
+    cluster_id: int | None = None
+    clear_cluster: bool = False
+
+
+class ClusterIn(BaseModel):
+    name: str
+    color: str = "#71717A"
+
+
+class CommentIn(BaseModel):
+    case_id: int
+    text: str
+
+
+class MergeIn(BaseModel):
+    source_id: int
+    target_id: int
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    p = Path("index.html")
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="index.html not built yet")
+    return FileResponse(p)
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/cases")
+async def list_cases() -> list[dict[str, Any]]:
+    return await db.list_cases()
 
 
 @app.get("/api/tools")
@@ -131,3 +168,61 @@ async def rollback_job(job_id: int) -> dict[str, int]:
 @app.get("/api/events")
 async def events() -> StreamingResponse:
     return StreamingResponse(bus.stream(), media_type="text/event-stream")
+
+
+@app.patch("/api/nodes/{node_id}")
+async def patch_node(node_id: int, body: NodePatch) -> dict[str, Any]:
+    node = await db.update_node(
+        node_id,
+        label=body.label,
+        confidence=body.confidence,
+        cluster_id=body.cluster_id,
+        clear_cluster=body.clear_cluster,
+    )
+    if not node:
+        raise HTTPException(status_code=404, detail="Node not found")
+    bus.publish({"type": "node_update", "node_id": node_id})
+    return node
+
+
+@app.post("/api/cases/{case_id}/clusters")
+async def create_cluster(case_id: int, body: ClusterIn) -> dict[str, Any]:
+    cluster = await db.create_cluster(case_id, body.name, body.color)
+    bus.publish({"type": "cluster", "case_id": case_id, "cluster_id": cluster["id"]})
+    return cluster
+
+
+@app.post("/api/nodes/{node_id}/comments")
+async def add_comment(node_id: int, body: CommentIn) -> dict[str, Any]:
+    comment = await db.add_comment(body.case_id, node_id, body.text)
+    bus.publish({"type": "comment", "case_id": body.case_id, "node_id": node_id})
+    return comment
+
+
+@app.post("/api/cases/{case_id}/merge")
+async def merge_nodes(case_id: int, body: MergeIn) -> dict[str, Any]:
+    if body.source_id == body.target_id:
+        raise HTTPException(status_code=400, detail="Cannot merge node with itself")
+    edge_id, created = await db.add_edge(case_id, body.source_id, body.target_id, "SAME_AS", confidence="high", origin_source="manual")
+    bus.publish({"type": "merge", "case_id": case_id, "edge_id": edge_id})
+    return {"edge_id": edge_id, "created": created}
+
+
+@app.delete("/api/edges/{edge_id}")
+async def delete_edge(edge_id: int) -> dict[str, bool]:
+    deleted = await db.delete_edge(edge_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Edge not found")
+    bus.publish({"type": "edge_delete", "edge_id": edge_id})
+    return {"deleted": True}
+
+
+@app.get("/api/vault/{sha256}")
+async def read_vault(sha256: str) -> PlainTextResponse:
+    if not re.fullmatch(r"[a-f0-9]{64}", sha256):
+        raise HTTPException(status_code=400, detail="Invalid sha256")
+    path = runner.vault_dir / f"{sha256}.bin"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    data = path.read_bytes()[:200_000]
+    return PlainTextResponse(data.decode("utf-8", errors="replace"))
