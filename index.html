@@ -7,30 +7,31 @@
   <script src="https://unpkg.com/graphology@0.25.4/dist/graphology.umd.min.js"></script>
   <script src="https://unpkg.com/sigma@2.4.0/build/sigma.min.js"></script>
   <style>
-    :root { --bg:#0F0F10; --panel:#18181B; --line:#27272A; --text:#E4E4E7; --muted:#71717A; --accent:#52525B; --hi:#A1A1AA; }
+    :root { --bg:#0F0F10; --panel:#18181B; --line:#27272A; --text:#E4E4E7; --muted:#71717A; --accent:#5E81AC; --hi:#D4D4D8; }
     * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    html, body { margin:0; height:100%; background:var(--bg); color:var(--text); overflow:hidden; font-size:12px; }
-    #topbar { position:fixed; top:0; left:0; right:0; height:42px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; padding:0 12px; z-index:20; }
-    #canvas { position:fixed; top:42px; left:0; right:280px; bottom:0; background:var(--bg); }
-    #sidebar { position:fixed; top:42px; right:0; width:280px; bottom:0; background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:10px; z-index:15; }
-    input, select, textarea, button { background:var(--bg); color:var(--text); border:1px solid var(--line); padding:4px 7px; font-size:12px; outline:none; }
-    input:focus, select:focus, textarea:focus { border-color:var(--hi); }
+    html, body { margin:0; height:100%; background:var(--bg); color:var(--text); overflow:hidden; font-size:12px; -webkit-font-smoothing:antialiased; }
+    #topbar { position:fixed; top:0; left:0; right:0; height:44px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; padding:0 12px; z-index:20; }
+    #canvas { position:fixed; top:44px; left:0; right:284px; bottom:0; background:var(--bg); }
+    #sidebar { position:fixed; top:44px; right:0; width:284px; bottom:0; background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px; z-index:15; }
+    input, select, textarea, button { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:3px; padding:5px 8px; font-size:12px; outline:none; transition:border-color .12s, background .12s; }
+    input:focus, select:focus, textarea:focus { border-color:var(--accent); }
     button { cursor:pointer; }
-    button:hover { border-color:var(--hi); }
-    button.primary { border-color:#A1A1AA; color:#FAFAFA; }
-    h4 { margin:12px 0 6px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+    button:hover { border-color:var(--hi); background:#202024; }
+    button.primary { border-color:var(--accent); color:#F4F4F5; background:rgba(94,129,172,.16); }
+    button.primary:hover { background:rgba(94,129,172,.28); border-color:var(--accent); }
+    h4 { margin:14px 0 6px; font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
     .row { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
     .muted { color:var(--muted); font-size:11px; }
-    .item { border:1px solid var(--line); padding:6px; margin-bottom:6px; background:var(--bg); }
-    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle; }
-    #ctx { position:fixed; display:none; width:240px; background:var(--panel); border:1px solid var(--line); z-index:50; padding:4px; }
-    #ctx .act { display:block; width:100%; text-align:left; border:0; background:transparent; padding:6px 8px; }
+    .item { border:1px solid var(--line); border-radius:3px; padding:6px 8px; margin-bottom:6px; background:var(--bg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+    #ctx { position:fixed; display:none; width:244px; background:var(--panel); border:1px solid var(--line); border-radius:4px; z-index:50; padding:4px; }
+    #ctx .act { display:block; width:100%; text-align:left; border:0; border-radius:2px; background:transparent; padding:6px 8px; }
     #ctx .act:hover { background:var(--line); }
     #ctx .sub { padding:6px 8px; border-top:1px solid var(--line); display:none; }
     #ctx .sub.open { display:block; }
-    #modal { position:fixed; inset:0; background:rgba(0,0,0,.65); display:none; align-items:center; justify-content:center; z-index:60; }
-    #modal .box { width:520px; max-height:80vh; overflow:auto; background:var(--panel); border:1px solid var(--line); padding:14px; }
-    pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:var(--bg); border:1px solid var(--line); padding:8px; font-size:11px; }
+    #modal { position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; align-items:center; justify-content:center; z-index:60; }
+    #modal .box { width:540px; max-height:82vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:16px; }
+    pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:8px; font-size:11px; }
   </style>
 </head>
 <body>
@@ -142,16 +143,17 @@ function clusterColor(id) {
 
 function drawGraph(searchIds = null) {
   graph.clear();
-  const n = state.nodes.length || 1;
+  const golden = Math.PI * (3 - Math.sqrt(5));
   state.nodes.forEach((node, idx) => {
     if (searchIds && !searchIds.has(node.id)) return;
-    const angle = (2 * Math.PI * idx) / n;
-    const r = Math.min(200, 40 + n * 4);
+    // O(n) golden-angle spiral keeps 1000+ nodes evenly distributed without ForceAtlas2 lag
+    const r = 18 * Math.sqrt(idx + 1);
+    const angle = idx * golden;
     const label = (node.label || node.value) + (node.confidence === "high" ? " [H]" : node.confidence === "low" ? " [L]" : "");
     graph.addNode(String(node.id), {
       x: Math.cos(angle) * r,
       y: Math.sin(angle) * r,
-      size: node.confidence === "high" ? 8 : 6,
+      size: node.confidence === "high" ? 7 : 5,
       label,
       color: node.cluster_id ? clusterColor(node.cluster_id) : "#A1A1AA",
     });
@@ -224,6 +226,9 @@ async function loadCase() {
 function openModal(html) { $("modalBox").innerHTML = html; $("modal").style.display = "flex"; }
 function closeModal() { $("modal").style.display = "none"; }
 $("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeModal(); $("ctx").style.display = "none"; mergeSource = null; }
+});
 
 function openCtx(nodeId, x, y) {
   ctxNode = state.nodes.find(n => String(n.id) === String(nodeId));
