@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS comments (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS drawings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+    color TEXT NOT NULL DEFAULT '#E4E4E7',
+    width REAL NOT NULL DEFAULT 2.0,
+    points_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_nodes_lookup ON nodes(case_id, type, normalized_value);
 CREATE INDEX IF NOT EXISTS idx_nodes_cluster ON nodes(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_nodes_job ON nodes(created_by_job_id);
@@ -138,6 +147,13 @@ class Database:
         await self.conn.execute("PRAGMA busy_timeout=5000;")
         await self.conn.execute("PRAGMA foreign_keys=ON;")
         await self.conn.executescript(SCHEMA)
+        # Idempotent migrations for v2 canvas coordinates & pin state
+        for tbl in ("nodes", "jobs"):
+            for col_def in ("x REAL", "y REAL", "pinned INTEGER NOT NULL DEFAULT 0"):
+                try:
+                    await self.conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_def}")
+                except aiosqlite.OperationalError:
+                    pass
         await self.conn.commit()
 
     async def close(self) -> None:
@@ -345,6 +361,12 @@ class Database:
         await self.db.commit()
         return {"deleted_edges": e_cur.rowcount, "deleted_nodes": n_cur.rowcount}
 
+    async def delete_job(self, job_id: int) -> dict[str, int]:
+        res = await self.rollback_job(job_id)
+        await self.db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        await self.db.commit()
+        return res
+
     async def update_node(
         self,
         node_id: int,
@@ -397,6 +419,52 @@ class Database:
         await self.db.commit()
         return cur.rowcount > 0
 
+    async def delete_node(self, node_id: int) -> bool:
+        cur = await self.db.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
+        await self.db.commit()
+        return cur.rowcount > 0
+
+    async def update_node_type(self, node_id: int, new_type: str) -> dict[str, Any] | None:
+        row = await (await self.db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,))).fetchone()
+        if not row:
+            return None
+        t = new_type.strip().lower()
+        sens = "restricted" if t == "restricted" else row["sensitivity"]
+        norm = normalize(t, row["value"])
+        await self.db.execute(
+            "UPDATE OR IGNORE nodes SET type = ?, normalized_value = ?, sensitivity = ? WHERE id = ?",
+            (t, norm, sens, node_id),
+        )
+        await self.db.commit()
+        updated = await (await self.db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,))).fetchone()
+        return dict(updated) if updated else None
+
+    async def save_positions(self, items: list[dict[str, Any]]) -> int:
+        count = 0
+        for it in items:
+            tbl = "jobs" if it.get("kind") == "job" else "nodes"
+            await self.db.execute(
+                f"UPDATE {tbl} SET x = ?, y = ?, pinned = ? WHERE id = ?",
+                (float(it["x"]), float(it["y"]), 1 if it.get("pinned", True) else 0, int(it["id"])),
+            )
+            count += 1
+        await self.db.commit()
+        return count
+
+    async def create_drawing(self, case_id: int, color: str, width: float, points_json: str) -> dict[str, Any]:
+        ts = utcnow()
+        cur = await self.db.execute(
+            "INSERT INTO drawings(case_id, color, width, points_json, created_at) VALUES (?, ?, ?, ?, ?)",
+            (case_id, color, width, points_json, ts),
+        )
+        await self.db.commit()
+        return {"id": int(cur.lastrowid), "case_id": case_id, "color": color, "width": width, "points_json": points_json, "created_at": ts}
+
+    async def delete_drawing(self, drawing_id: int) -> bool:
+        cur = await self.db.execute("DELETE FROM drawings WHERE id = ?", (drawing_id,))
+        await self.db.commit()
+        return cur.rowcount > 0
+
     async def list_cases(self) -> list[dict[str, Any]]:
         rows = await (await self.db.execute("SELECT * FROM cases ORDER BY id DESC")).fetchall()
         return [dict(r) for r in rows]
@@ -406,7 +474,8 @@ class Database:
         edges = [dict(r) for r in await (await self.db.execute("SELECT * FROM edges WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
         clusters = [dict(r) for r in await (await self.db.execute("SELECT * FROM clusters WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
         comments = [dict(r) for r in await (await self.db.execute("SELECT * FROM comments WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
-        return {"nodes": nodes, "edges": edges, "clusters": clusters, "comments": comments}
+        drawings = [dict(r) for r in await (await self.db.execute("SELECT * FROM drawings WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
+        return {"nodes": nodes, "edges": edges, "clusters": clusters, "comments": comments, "drawings": drawings}
 
     async def list_jobs(self, case_id: int) -> list[dict[str, Any]]:
         rows = await (await self.db.execute("SELECT * FROM jobs WHERE case_id = ? ORDER BY id DESC LIMIT 100", (case_id,))).fetchall()
@@ -449,8 +518,13 @@ async def _self_check() -> None:
         assert len(await db.search_nodes(cid, "Pavel")) == 1
         rb = await db.rollback_job(jid)
         assert rb == {"deleted_edges": 1, "deleted_nodes": 1}
+        assert await db.save_positions([{"id": src, "kind": "node", "x": 120.5, "y": 40.0, "pinned": True}]) == 1
+        d = await db.create_drawing(cid, "#E4E4E7", 2.0, "[[0,0],[10,10]]")
         g = await db.get_graph(cid)
-        assert len(g["nodes"]) == 1 and len(g["edges"]) == 0
+        assert len(g["nodes"]) == 1 and len(g["edges"]) == 0 and g["nodes"][0]["pinned"] == 1 and len(g["drawings"]) == 1
+        assert await db.delete_drawing(d["id"]) is True
+        u = await db.update_node_type(src, "restricted")
+        assert u["sensitivity"] == "restricted"
         await db.close()
         print("db ok")
 
