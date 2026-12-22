@@ -6,16 +6,17 @@
   <title>osint-whiteboard v2</title>
   <style>
     :root {
-      --bg:#111113; --dot:#27272a; --panel:rgba(24,24,27,.94); --card:#18181b;
-      --line:#27272a; --line2:#3f3f46; --text:#e4e4e7; --muted:#71717a;
-      --accent:#a1a1aa; --ok:#4ade80; --err:#f87171; --warn:#fbbf24;
+      --bg:#09090b; --dot:#27272a; --panel:rgba(24,24,27,.95); --card:#18181b;
+      --line:#27272a; --line2:#3f3f46; --text:#f4f4f5; --muted:#71717a;
+      --accent:#6366f1; --ok:#4ade80; --err:#f87171; --warn:#fbbf24;
     }
-    * { box-sizing:border-box; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-    html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-size:12px; -webkit-font-smoothing:antialiased; }
-    input,select,textarea,button { background:#0f0f11; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px 7px; font-size:11px; outline:none; accent-color:var(--accent); }
+    * { box-sizing:border-box; }
+    html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-size:12px; font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; -webkit-font-smoothing:antialiased; }
+    pre, .raw-box, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    input,select,textarea,button { background:#09090b; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font-size:11px; font-family:inherit; outline:none; accent-color:#a1a1aa; }
     input:focus,select:focus,textarea:focus { border-color:var(--line2); }
     button { cursor:pointer; }
-    button:hover { border-color:var(--line2); background:#202024; }
+    button:hover { border-color:var(--line2); background:#27272a; }
     button.primary { border-color:#52525b; background:#27272a; color:#fafafa; }
     button.active { border-color:#e4e4e7; background:#27272a; color:#fafafa; }
     h4 { margin:12px 0 6px; font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
@@ -23,7 +24,7 @@
     .row { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
     .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:middle; }
 
-    /* Infinite 3-layer viewport */
+    /* Infinite 3-layer viewport (no will-change so zoomed text stays vector-sharp) */
     #viewport {
       position:fixed; inset:0; overflow:hidden; cursor:default;
       background-color:var(--bg);
@@ -33,21 +34,28 @@
     #viewport.pan { cursor:grab; }
     #viewport.panning { cursor:grabbing; }
     #viewport.draw { cursor:crosshair; }
-    #world { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; will-change:transform; }
+    #world { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; }
     #edgesLayer, #drawingsLayer { position:absolute; left:0; top:0; overflow:visible; width:1px; height:1px; pointer-events:none; }
     #drawingsLayer.eraser { pointer-events:stroke; }
     #drawingsLayer.eraser path { cursor:pointer; }
     #nodesLayer { position:absolute; left:0; top:0; }
 
+    /* Marquee selection box (matches osint-whiteboard-v1) */
+    #marquee {
+      position:fixed; display:none; pointer-events:none; z-index:30;
+      background:rgba(99,102,241,0.08); border:1px solid rgba(99,102,241,0.55); border-radius:2px;
+    }
+
     /* Cards */
     .node-card {
-      position:absolute; min-width:170px; max-width:250px; background:var(--card);
-      border:1px solid var(--line); border-radius:6px; padding:7px 10px;
-      user-select:none; cursor:grab; transition:border-color .1s;
+      position:absolute; min-width:176px; max-width:256px; background:var(--card);
+      border:1px solid var(--line); border-radius:8px; padding:8px 10px;
+      user-select:none; cursor:grab; transition:border-color .1s, box-shadow .1s;
+      box-shadow:0 4px 16px rgba(0,0,0,.35);
     }
     .node-card:hover { border-color:var(--line2); }
-    .node-card.selected { border-color:#e4e4e7; }
-    .node-card.note { background:rgba(24,24,27,.72); border-style:dashed; color:#d4d4d8; min-width:140px; }
+    .node-card.selected, .tool-card.selected { border-color:var(--accent); box-shadow:0 0 0 1px rgba(99,102,241,.45), 0 6px 20px rgba(0,0,0,.45); }
+    .node-card.note { background:rgba(24,24,27,.78); border-style:dashed; color:#d4d4d8; min-width:140px; }
     .node-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px; }
     .node-type { font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
     .node-val { font-size:12px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -132,6 +140,7 @@
       <svg id="drawingsLayer"></svg>
     </div>
   </div>
+  <div id="marquee"></div>
 
   <aside id="leftPanel">
     <div class="row" style="justify-content:space-between">
@@ -244,6 +253,7 @@ let state = { nodes:[], edges:[], clusters:[], comments:[], drawings:[] };
 let mode = "select", penColor = "#ef4444", spaceDown = false;
 let vx = 320, vy = 80, vz = 1;
 let ctxNode = null, connectSource = null, searchFilter = null;
+let selected = new Set(); // "node:<id>" | "job:<id>"
 let collapsedJobs = new Set(), toolTab = {}; // job_id -> "struct"|"raw"
 let lastCanvasPos = { x: 80, y: 80 };
 let posTimer = null, pendingPos = new Map();
@@ -267,9 +277,27 @@ async function api(url, opts = {}) {
 }
 
 function applyTransform() {
-  world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+  // CSS zoom re-rasterizes DOM text crisply at any zoom (no blurry scaled GPU bitmap)
+  if ("zoom" in world.style) {
+    world.style.left = `${vx / vz}px`;
+    world.style.top = `${vy / vz}px`;
+    world.style.transform = "";
+    world.style.zoom = `${vz}`;
+  } else {
+    world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
+  }
   viewport.style.backgroundPosition = `${vx}px ${vy}px`;
   viewport.style.backgroundSize = `${24 * vz}px ${24 * vz}px`;
+}
+
+function updateSelectionUI() {
+  nodesLayer.querySelectorAll(".node-card").forEach(el => {
+    el.classList.toggle("selected", selected.has(`node:${el.dataset.nodeId}`));
+  });
+  nodesLayer.querySelectorAll(".tool-card").forEach(el => {
+    el.classList.toggle("selected", selected.has(`job:${el.dataset.jobId}`));
+  });
+  if (selected.size > 0) status(`${selected.size} selected`);
 }
 
 function screenToWorld(cx, cy) {
@@ -443,24 +471,44 @@ function renderDrawings() {
 }
 
 function attachDrag(el, kind, item) {
+  const key = `${kind}:${item.id}`;
   el.onpointerdown = (e) => {
     if (e.button !== 0 || mode !== "select" || spaceDown) return;
     if (e.target.tagName === "BUTTON") return;
     e.stopPropagation();
+    if (e.shiftKey) {
+      selected.has(key) ? selected.delete(key) : selected.add(key);
+    } else if (!selected.has(key)) {
+      selected.clear();
+      selected.add(key);
+    }
+    updateSelectionUI();
+
     const startX = e.clientX, startY = e.clientY;
-    const origX = item.x || 0, origY = item.y || 0;
+    const group = [...selected].map(k => {
+      const [gk, gidStr] = k.split(":");
+      const gid = Number(gidStr);
+      const obj = gk === "job" ? jobs.find(x => x.id === gid) : state.nodes.find(x => x.id === gid);
+      const dom = nodesLayer.querySelector(gk === "job" ? `[data-job-id="${gid}"]` : `[data-node-id="${gid}"]`);
+      return obj && dom ? { kind: gk, obj, dom, ox: obj.x || 0, oy: obj.y || 0 } : null;
+    }).filter(Boolean);
+
     let moved = false, raf = 0;
     el.setPointerCapture(e.pointerId);
     el.onpointermove = (ev) => {
       const dx = (ev.clientX - startX) / vz, dy = (ev.clientY - startY) / vz;
       if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
-      item.x = origX + dx; item.y = origY + dy; item.pinned = 1;
-      el.style.left = item.x + "px"; el.style.top = item.y + "px";
+      for (const g of group) {
+        g.obj.x = g.ox + dx; g.obj.y = g.oy + dy; g.obj.pinned = 1;
+        g.dom.style.left = g.obj.x + "px"; g.dom.style.top = g.obj.y + "px";
+      }
       if (!raf) raf = requestAnimationFrame(() => { renderEdges(); raf = 0; });
     };
     el.onpointerup = () => {
       el.onpointermove = null; el.onpointerup = null;
-      if (moved) queuePosition(kind, item.id, item.x, item.y, true);
+      if (moved) {
+        for (const g of group) queuePosition(g.kind, g.obj.id, g.obj.x, g.obj.y, true);
+      }
     };
   };
 }
@@ -552,6 +600,7 @@ function renderAll() {
   renderEdges();
   renderDrawings();
   renderSideLists();
+  updateSelectionUI();
   applyTransform();
 }
 
@@ -625,6 +674,41 @@ viewport.addEventListener("pointerdown", (e) => {
     const sx = e.clientX - vx, sy = e.clientY - vy;
     const move = (ev) => { vx = ev.clientX - sx; vy = ev.clientY - sy; applyTransform(); };
     const up = () => { viewport.classList.remove("panning"); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return;
+  }
+  if (mode === "select" && e.button === 0) {
+    // Marquee box selection
+    const sx = e.clientX, sy = e.clientY;
+    const box = $("marquee");
+    if (!e.shiftKey) { selected.clear(); updateSelectionUI(); }
+    box.style.left = sx + "px"; box.style.top = sy + "px";
+    box.style.width = "0px"; box.style.height = "0px";
+    box.style.display = "block";
+    const move = (ev) => {
+      const x1 = Math.min(sx, ev.clientX), y1 = Math.min(sy, ev.clientY);
+      const x2 = Math.max(sx, ev.clientX), y2 = Math.max(sy, ev.clientY);
+      box.style.left = x1 + "px"; box.style.top = y1 + "px";
+      box.style.width = (x2 - x1) + "px"; box.style.height = (y2 - y1) + "px";
+    };
+    const up = (ev) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      box.style.display = "none";
+      const rx1 = Math.min(sx, ev.clientX), ry1 = Math.min(sy, ev.clientY);
+      const rx2 = Math.max(sx, ev.clientX), ry2 = Math.max(sy, ev.clientY);
+      if (rx2 - rx1 < 4 && ry2 - ry1 < 4) return;
+      nodesLayer.querySelectorAll(".node-card").forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.right >= rx1 && r.left <= rx2 && r.bottom >= ry1 && r.top <= ry2) selected.add(`node:${el.dataset.nodeId}`);
+      });
+      nodesLayer.querySelectorAll(".tool-card").forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.right >= rx1 && r.left <= rx2 && r.bottom >= ry1 && r.top <= ry2) selected.add(`job:${el.dataset.jobId}`);
+      });
+      updateSelectionUI();
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     return;
@@ -923,9 +1007,24 @@ $("searchBox").oninput = async (e) => {
   } catch {}
 };
 
-document.addEventListener("keydown", (e) => {
-  if (e.code === "Space" && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") spaceDown = true;
-  if (e.key === "Escape") { hideMenus(); closeModal(); setMode("select"); }
+document.addEventListener("keydown", async (e) => {
+  const typing = e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT";
+  if (e.code === "Space" && !typing) spaceDown = true;
+  if (e.key === "Escape") { hideMenus(); closeModal(); selected.clear(); updateSelectionUI(); setMode("select"); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !typing) {
+    e.preventDefault();
+    state.nodes.forEach(n => selected.add(`node:${n.id}`));
+    visibleToolJobs().forEach(j => selected.add(`job:${j.id}`));
+    updateSelectionUI();
+  }
+  if ((e.key === "Delete" || e.key === "Backspace") && !typing && selected.size) {
+    const nodeIds = [...selected].filter(k => k.startsWith("node:")).map(k => Number(k.split(":")[1]));
+    if (nodeIds.length) {
+      selected.clear();
+      for (const id of nodeIds) await api(`/api/nodes/${id}`, { method: "DELETE" });
+      await loadCase();
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && mode === "pencil") { e.preventDefault(); $("undoDrawBtn").click(); }
 });
 document.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = false; });
