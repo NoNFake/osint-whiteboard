@@ -82,6 +82,12 @@ class MergeIn(BaseModel):
     target_id: int
 
 
+class EdgeIn(BaseModel):
+    source_id: int
+    target_id: int
+    edge_type: str = "MENTIONED_IN"
+
+
 class ClipIn(BaseModel):
     case_id: int
     url: str
@@ -215,6 +221,13 @@ async def merge_nodes(case_id: int, body: MergeIn) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Cannot merge node with itself")
     edge_id, created = await db.add_edge(case_id, body.source_id, body.target_id, "SAME_AS", confidence="high", origin_source="manual")
     bus.publish({"type": "merge", "case_id": case_id, "edge_id": edge_id})
+    return {"edge_id": edge_id, "created": created}
+
+
+@app.post("/api/cases/{case_id}/edges")
+async def create_edge(case_id: int, body: EdgeIn) -> dict[str, Any]:
+    edge_id, created = await db.add_edge(case_id, body.source_id, body.target_id, body.edge_type, origin_source="manual")
+    bus.publish({"type": "edge", "case_id": case_id, "edge_id": edge_id})
     return {"edge_id": edge_id, "created": created}
 
 
