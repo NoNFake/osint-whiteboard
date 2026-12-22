@@ -3,65 +3,143 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>osint-whiteboard</title>
-  <script src="https://unpkg.com/graphology@0.25.4/dist/graphology.umd.min.js"></script>
-  <script src="https://unpkg.com/sigma@2.4.0/build/sigma.min.js"></script>
+  <title>osint-whiteboard v2</title>
   <style>
-    :root { --bg:#0F0F10; --panel:#18181B; --line:#27272A; --text:#E4E4E7; --muted:#71717A; --accent:#5E81AC; --hi:#D4D4D8; }
-    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    html, body { margin:0; height:100%; background:var(--bg); color:var(--text); overflow:hidden; font-size:12px; -webkit-font-smoothing:antialiased; }
-    #topbar { position:fixed; top:0; left:0; right:0; height:44px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; padding:0 12px; z-index:20; }
-    #canvas { position:fixed; top:44px; left:0; right:284px; bottom:0; background:var(--bg); }
-    #sidebar { position:fixed; top:44px; right:0; width:284px; bottom:0; background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px; z-index:15; }
-    input, select, textarea, button { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:3px; padding:5px 8px; font-size:12px; outline:none; transition:border-color .12s, background .12s; }
-    input:focus, select:focus, textarea:focus { border-color:var(--accent); }
+    :root {
+      --bg:#111113; --dot:#27272a; --panel:rgba(24,24,27,.94); --card:#18181b;
+      --line:#27272a; --line2:#3f3f46; --text:#e4e4e7; --muted:#71717a;
+      --accent:#a1a1aa; --ok:#4ade80; --err:#f87171; --warn:#fbbf24;
+    }
+    * { box-sizing:border-box; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-size:12px; -webkit-font-smoothing:antialiased; }
+    input,select,textarea,button { background:#0f0f11; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px 7px; font-size:11px; outline:none; accent-color:var(--accent); }
+    input:focus,select:focus,textarea:focus { border-color:var(--line2); }
     button { cursor:pointer; }
-    button:hover { border-color:var(--hi); background:#202024; }
-    button.primary { border-color:var(--accent); color:#F4F4F5; background:rgba(94,129,172,.16); }
-    button.primary:hover { background:rgba(94,129,172,.28); border-color:var(--accent); }
-    h4 { margin:14px 0 6px; font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
-    .row { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+    button:hover { border-color:var(--line2); background:#202024; }
+    button.primary { border-color:#52525b; background:#27272a; color:#fafafa; }
+    button.active { border-color:#e4e4e7; background:#27272a; color:#fafafa; }
+    h4 { margin:12px 0 6px; font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
     .muted { color:var(--muted); font-size:11px; }
-    .item { border:1px solid var(--line); border-radius:3px; padding:6px 8px; margin-bottom:6px; background:var(--bg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; vertical-align:middle; }
-    #ctx { position:fixed; display:none; width:244px; background:var(--panel); border:1px solid var(--line); border-radius:4px; z-index:50; padding:4px; }
-    #ctx .act { display:block; width:100%; text-align:left; border:0; border-radius:2px; background:transparent; padding:6px 8px; }
-    #ctx .act:hover { background:var(--line); }
-    #ctx .sub { padding:6px 8px; border-top:1px solid var(--line); display:none; }
-    #ctx .sub.open { display:block; }
+    .row { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+    .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:middle; }
+
+    /* Infinite 3-layer viewport */
+    #viewport {
+      position:fixed; inset:0; overflow:hidden; cursor:default;
+      background-color:var(--bg);
+      background-image:radial-gradient(var(--dot) 1px, transparent 1px);
+      background-size:24px 24px;
+    }
+    #viewport.pan { cursor:grab; }
+    #viewport.panning { cursor:grabbing; }
+    #viewport.draw { cursor:crosshair; }
+    #world { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; will-change:transform; }
+    #edgesLayer, #drawingsLayer { position:absolute; left:0; top:0; overflow:visible; width:1px; height:1px; pointer-events:none; }
+    #drawingsLayer.eraser { pointer-events:stroke; }
+    #drawingsLayer.eraser path { cursor:pointer; }
+    #nodesLayer { position:absolute; left:0; top:0; }
+
+    /* Cards */
+    .node-card {
+      position:absolute; min-width:170px; max-width:250px; background:var(--card);
+      border:1px solid var(--line); border-radius:6px; padding:7px 10px;
+      user-select:none; cursor:grab; transition:border-color .1s;
+    }
+    .node-card:hover { border-color:var(--line2); }
+    .node-card.selected { border-color:#e4e4e7; }
+    .node-card.note { background:rgba(24,24,27,.72); border-style:dashed; color:#d4d4d8; min-width:140px; }
+    .node-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px; }
+    .node-type { font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+    .node-val { font-size:12px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .cluster-pill {
+      position:absolute; top:-16px; left:6px; font-size:9px; padding:1px 6px;
+      border-radius:10px; border:1px solid var(--line2); background:#111113; color:#d4d4d8; white-space:nowrap;
+    }
+    .conf-badge { font-size:9px; color:var(--muted); border:1px solid var(--line); border-radius:3px; padding:0 4px; }
+    .conf-badge.high { color:var(--ok); border-color:rgba(74,222,128,.35); }
+    .conf-badge.low { color:var(--warn); border-color:rgba(251,191,36,.35); }
+
+    /* Tool Card */
+    .tool-card {
+      position:absolute; width:260px; background:#141417; border:1px solid var(--line2);
+      border-radius:6px; padding:8px; user-select:none; cursor:grab;
+    }
+    .tool-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px; }
+    .badge { font-size:9px; padding:1px 5px; border-radius:3px; border:1px solid var(--line); text-transform:uppercase; }
+    .badge.ok { color:var(--ok); border-color:rgba(74,222,128,.35); }
+    .badge.err { color:var(--err); border-color:rgba(248,113,113,.35); }
+    .badge.warn { color:var(--warn); border-color:rgba(251,191,36,.35); }
+    .tabs { display:flex; gap:4px; margin:6px 0; }
+    .tabs button { flex:1; padding:2px 4px; font-size:10px; }
+    .chips { display:flex; flex-wrap:wrap; gap:4px; max-height:60px; overflow:auto; }
+    .chip { font-size:9px; padding:1px 5px; border:1px solid var(--line); border-radius:3px; color:#d4d4d8; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .raw-box { max-height:110px; overflow:auto; background:#0b0b0d; border:1px solid var(--line); padding:5px; font-size:9px; white-space:pre-wrap; word-break:break-all; }
+
+    /* Sidebars & rails */
+    #leftPanel {
+      position:fixed; top:10px; left:10px; bottom:10px; width:256px; z-index:25;
+      background:var(--panel); border:1px solid var(--line); border-radius:8px;
+      padding:10px; overflow:auto; transition:transform .16s ease;
+    }
+    #leftPanel.collapsed { transform:translateX(-276px); }
+    #leftToggle {
+      position:fixed; top:16px; left:274px; z-index:26; width:26px; height:26px;
+      display:flex; align-items:center; justify-content:center; background:var(--panel);
+      border:1px solid var(--line); border-radius:6px; transition:left .16s ease;
+    }
+    #leftToggle.collapsed { left:10px; }
+    #rightRail {
+      position:fixed; top:50%; right:10px; transform:translateY(-50%); z-index:25;
+      display:flex; flex-direction:column; gap:4px; padding:6px;
+      background:var(--panel); border:1px solid var(--line); border-radius:8px;
+    }
+    #rightRail button { width:34px; height:32px; padding:0; font-size:10px; }
+
+    /* Bottom dock */
+    #dock {
+      position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:25;
+      display:flex; align-items:center; gap:4px; padding:5px 7px;
+      background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    }
+    #pencilPalette {
+      position:fixed; bottom:58px; left:50%; transform:translateX(-50%); z-index:25;
+      display:none; align-items:center; gap:6px; padding:5px 9px;
+      background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    }
+    #pencilPalette.open { display:flex; }
+    .swatch { width:18px; height:18px; border-radius:50%; border:1px solid #3f3f46; padding:0; }
+    .swatch.active { border:2px solid #fff; }
+    #statusBar { position:fixed; top:12px; right:58px; z-index:20; font-size:10px; color:var(--muted); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
+
+    /* Menus & modals */
+    .ctx { position:fixed; display:none; width:240px; max-height:78vh; overflow:auto; background:#18181b; border:1px solid var(--line2); border-radius:6px; padding:4px; z-index:50; }
+    .ctx .act { display:block; width:100%; text-align:left; border:0; border-radius:3px; background:transparent; padding:6px 8px; }
+    .ctx .act:hover { background:#27272a; }
+    .ctx .sep { border-top:1px solid var(--line); margin:3px 0; }
+    .ctx .sub { display:none; padding:5px 8px; border-top:1px solid var(--line); }
+    .ctx .sub.open { display:block; }
     #modal { position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; align-items:center; justify-content:center; z-index:60; }
-    #modal .box { width:540px; max-height:82vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:16px; }
-    pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:8px; font-size:11px; }
+    #modal .box { width:540px; max-height:82vh; overflow:auto; background:#18181b; border:1px solid var(--line2); border-radius:6px; padding:16px; }
+    .item { border:1px solid var(--line); border-radius:4px; padding:5px 7px; margin-bottom:5px; background:#111113; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0b0d; border:1px solid var(--line); padding:8px; font-size:11px; }
   </style>
 </head>
 <body>
-  <div id="topbar">
-    <strong style="letter-spacing:.04em">osint-whiteboard</strong>
-    <select id="caseSel"></select>
-    <button id="newCaseBtn">+ Case</button>
-    <input id="searchBox" placeholder="FTS search..." style="width:140px" />
-    <button id="bulkBtn">Bulk IOC</button>
-    <button id="mergeBtn">Merge SAME_AS</button>
-    <button id="timelineBtn">Timeline</button>
-    <button id="unknownBtn">Unknown</button>
-    <button id="dorksBtn">Dorks</button>
-    <button id="exportBtn">Export</button>
-    <span id="status" class="muted" style="margin-left:auto">ready</span>
+  <div id="viewport">
+    <div id="world">
+      <svg id="edgesLayer"></svg>
+      <div id="nodesLayer"></div>
+      <svg id="drawingsLayer"></svg>
+    </div>
   </div>
 
-  <div id="canvas"></div>
-
-  <aside id="sidebar">
-    <h4>Add Node</h4>
-    <div class="row">
-      <select id="nodeType">
-        <option>username</option><option>email</option><option>domain</option>
-        <option>phone</option><option>ip</option><option>url</option>
-        <option>btc</option><option>eth</option><option>trc20</option><option>ton</option>
-      </select>
-      <input id="nodeVal" placeholder="value" style="flex:1" />
-      <button id="addNodeBtn" class="primary">Add</button>
+  <aside id="leftPanel">
+    <div class="row" style="justify-content:space-between">
+      <strong style="letter-spacing:.03em">osint-board v2</strong>
+      <button id="newCaseBtn">+ Case</button>
     </div>
+    <select id="caseSel" style="width:100%;margin-bottom:6px"></select>
+    <input id="searchBox" placeholder="FTS search..." style="width:100%;margin-bottom:4px" />
 
     <h4>Edge Filters</h4>
     <div id="edgeFilters"></div>
@@ -69,24 +147,66 @@
     <h4>Clusters</h4>
     <div id="clusterList" class="muted">none</div>
 
-    <h4>Jobs</h4>
+    <h4>Jobs (Rollback)</h4>
     <div id="jobList" class="muted">none</div>
-
-    <h4>Edges (Split)</h4>
-    <div id="edgeList" class="muted">none</div>
   </aside>
+  <button id="leftToggle" title="Toggle sidebar">‹</button>
 
-  <div id="ctx">
-    <button class="act" data-sub="subCheck">Check</button>
+  <div id="statusBar">ready</div>
+
+  <div id="rightRail">
+    <button id="fitBtn" title="Fit to screen">FIT</button>
+    <button id="layoutBtn" title="Auto-layout">LAY</button>
+    <button id="timelineBtn" title="Timeline">TIM</button>
+    <button id="unknownBtn" title="Unknown queue">UNK</button>
+    <button id="dorksBtn" title="Google Dorks">DRK</button>
+    <button id="exportBtn" title="Export MD">EXP</button>
+  </div>
+
+  <div id="pencilPalette">
+    <button class="swatch active" data-col="#ef4444" style="background:#ef4444"></button>
+    <button class="swatch" data-col="#f97316" style="background:#f97316"></button>
+    <button class="swatch" data-col="#22c55e" style="background:#22c55e"></button>
+    <button class="swatch" data-col="#3b82f6" style="background:#3b82f6"></button>
+    <button class="swatch" data-col="#6366f1" style="background:#6366f1"></button>
+    <button class="swatch" data-col="#e4e4e7" style="background:#e4e4e7"></button>
+    <button id="undoDrawBtn" title="Undo stroke">Undo</button>
+  </div>
+
+  <div id="dock">
+    <button class="active" data-mode="select" title="Select / Drag">Select</button>
+    <button data-mode="pan" title="Pan (Space / MMB)">Pan</button>
+    <button data-mode="text" title="Add text note">Text</button>
+    <button data-mode="connect" title="Connect two nodes">Connect</button>
+    <button data-mode="pencil" title="Freehand Pencil">Pencil</button>
+    <button data-mode="eraser" title="Erase stroke">Erase</button>
+  </div>
+
+  <!-- Empty canvas context menu -->
+  <div id="canvasCtx" class="ctx">
+    <button class="act" id="cNewCard">+ New card</button>
+    <button class="act" id="cPlainText">+ Plain text</button>
+    <div class="sep"></div>
+    <button class="act" id="cBulkIoc">Bulk IOC</button>
+    <button class="act" id="cFileMeta">File metadata</button>
+    <button class="act" id="cCrypto">Find a transaction</button>
+  </div>
+
+  <!-- Node context menu -->
+  <div id="nodeCtx" class="ctx">
+    <button class="act" data-sub="subCheck">Check ▸</button>
     <div class="sub" id="subCheck"></div>
-    <div id="urlQuick" style="display:none;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:2px 0;margin:2px 0">
+    <div id="urlQuick" style="display:none">
+      <div class="sep"></div>
       <button class="act" id="actOpenUrl">Open URL</button>
       <button class="act" id="actExtractDomain">Extract domain</button>
       <button class="act" id="actCopyUrl">Copy URL</button>
     </div>
-    <div id="nameQuick" style="display:none;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:2px 0;margin:2px 0">
+    <div id="nameQuick" style="display:none">
+      <div class="sep"></div>
       <button class="act" id="actAsUsername">Search as username</button>
     </div>
+    <div class="sep"></div>
     <button class="act" id="actEdit">Edit text</button>
     <button class="act" id="actComment">Comment on the canvas</button>
     <button class="act" id="actSource">Data source</button>
@@ -98,36 +218,47 @@
     </div>
     <button class="act" data-sub="subMakeCluster">Make a cluster ▸</button>
     <div class="sub" id="subMakeCluster">
-      <input id="clName" placeholder="Cluster name" style="width:100%;margin-bottom:6px" />
+      <input id="clName" placeholder="Cluster name" style="width:100%;margin-bottom:5px" />
       <div class="row">
-        <input id="clColor" type="color" value="#A1A1AA" style="width:36px;padding:1px" />
-        <button id="clCreateBtn" class="primary" style="flex:1">Create a cluster</button>
+        <input id="clColor" type="color" value="#60a5fa" style="width:32px;padding:1px" />
+        <button id="clCreateBtn" class="primary" style="flex:1">Create</button>
       </div>
     </div>
     <button class="act" data-sub="subAddCluster">Add to cluster ▸</button>
     <div class="sub" id="subAddCluster"></div>
+    <button class="act" id="actRemoveCluster" style="display:none">Remove from cluster</button>
+    <button class="act" data-sub="subType">Wrong type? ▸</button>
+    <div class="sub" id="subType"></div>
+    <div class="sep"></div>
+    <button class="act" id="actDelete" style="color:var(--err)">Delete</button>
   </div>
 
-  <div id="modal">
-    <div class="box" id="modalBox"></div>
-  </div>
+  <div id="modal"><div class="box" id="modalBox"></div></div>
 
 <script>
 const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS"];
+const ENTITY_TYPES = ["username","email","phone","profile_url","url","domain","ip","tg_id","vk_id","display_name","person","btc","eth","trc20","ton","restricted","note"];
 const activeEdges = new Set(EDGE_TYPES);
-let caseId = null, tools = [], state = { nodes:[], edges:[], clusters:[], comments:[] }, jobs = [], ctxNode = null, mergeSource = null;
-
-const graph = new graphology.Graph({ multi: false, type: "directed" });
-const renderer = new Sigma(graph, document.getElementById("canvas"), {
-  labelColor: { color: "#E4E4E7" },
-  defaultEdgeColor: "#3F3F46",
-  defaultEdgeType: "arrow",
-  renderLabels: true,
-  labelSize: 11,
-});
+let caseId = null, tools = [], jobs = [];
+let state = { nodes:[], edges:[], clusters:[], comments:[], drawings:[] };
+let mode = "select", penColor = "#ef4444", spaceDown = false;
+let vx = 320, vy = 80, vz = 1;
+let ctxNode = null, connectSource = null, searchFilter = null;
+let collapsedJobs = new Set(), toolTab = {}; // job_id -> "struct"|"raw"
+let lastCanvasPos = { x: 80, y: 80 };
+let posTimer = null, pendingPos = new Map();
 
 const $ = (id) => document.getElementById(id);
-const status = (msg) => { $("status").textContent = msg; };
+const viewport = $("viewport"), world = $("world");
+const edgesSvg = $("edgesLayer"), nodesLayer = $("nodesLayer"), drawSvg = $("drawingsLayer");
+const status = (m) => { $("statusBar").textContent = m; };
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
 
 async function api(url, opts = {}) {
   const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -135,199 +266,479 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
-function renderEdgeFilters() {
-  $("edgeFilters").innerHTML = EDGE_TYPES.map(t =>
-    `<label style="display:block;margin-bottom:3px"><input type="checkbox" data-et="${t}" ${activeEdges.has(t)?"checked":""}> ${t}</label>`
-  ).join("");
-  $("edgeFilters").querySelectorAll("input").forEach(el => {
-    el.onchange = () => { el.checked ? activeEdges.add(el.dataset.et) : activeEdges.delete(el.dataset.et); drawGraph(); };
-  });
+function applyTransform() {
+  world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+  viewport.style.backgroundPosition = `${vx}px ${vy}px`;
+  viewport.style.backgroundSize = `${24 * vz}px ${24 * vz}px`;
 }
 
-function clusterColor(id) {
-  const c = state.clusters.find(x => x.id === id);
-  return c ? c.color : "#71717A";
+function screenToWorld(cx, cy) {
+  return { x: (cx - vx) / vz, y: (cy - vy) / vz };
 }
 
-function drawGraph(searchIds = null) {
-  graph.clear();
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  state.nodes.forEach((node, idx) => {
-    if (searchIds && !searchIds.has(node.id)) return;
-    // O(n) golden-angle spiral keeps 1000+ nodes evenly distributed without ForceAtlas2 lag
-    const r = 18 * Math.sqrt(idx + 1);
-    const angle = idx * golden;
-    const label = (node.label || node.value) + (node.confidence === "high" ? " [H]" : node.confidence === "low" ? " [L]" : "");
-    graph.addNode(String(node.id), {
-      x: Math.cos(angle) * r,
-      y: Math.sin(angle) * r,
-      size: node.confidence === "high" ? 7 : 5,
-      label,
-      color: node.cluster_id ? clusterColor(node.cluster_id) : "#A1A1AA",
-    });
-  });
-  state.edges.forEach(e => {
-    if (!activeEdges.has(e.edge_type)) return;
-    const s = String(e.source_id), t = String(e.target_id);
-    if (graph.hasNode(s) && graph.hasNode(t) && !graph.hasEdge(s, t)) {
-      graph.addEdge(s, t, { label: e.edge_type, color: e.edge_type === "SAME_AS" ? "#E4E4E7" : "#3F3F46", size: 1 });
+function safeUrl(v) {
+  const s = String(v || "").trim();
+  return /^https?:\/\//i.test(s) ? s : `https://${s}`;
+}
+
+function hideMenus() {
+  $("canvasCtx").style.display = "none";
+  $("nodeCtx").style.display = "none";
+}
+
+function openModal(html) { $("modalBox").innerHTML = html; $("modal").style.display = "flex"; }
+function closeModal() { $("modal").style.display = "none"; }
+$("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
+
+function queuePosition(kind, id, x, y, pinned = true) {
+  pendingPos.set(`${kind}:${id}`, { kind, id, x: Math.round(x), y: Math.round(y), pinned });
+  clearTimeout(posTimer);
+  posTimer = setTimeout(async () => {
+    const items = [...pendingPos.values()];
+    pendingPos.clear();
+    if (items.length) await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items }) });
+  }, 300);
+}
+
+// ---------- Left-to-Right Layered Auto-layout ----------
+function visibleToolJobs() {
+  return jobs.filter(j => j.node_id && j.status !== "rolled_back");
+}
+
+function autoLayout(force = false) {
+  const toolJobs = visibleToolJobs();
+  const jobByChild = new Map();
+  state.nodes.forEach(n => {
+    if (n.created_by_job_id && toolJobs.some(j => j.id === n.created_by_job_id)) {
+      jobByChild.set(n.id, n.created_by_job_id);
     }
   });
-  renderer.refresh();
+
+  const roots = state.nodes.filter(n => !jobByChild.has(n.id));
+  let curY = 40;
+  const toSave = [];
+
+  for (const r of roots) {
+    if (force || r.x == null || r.y == null) {
+      if (force || !r.pinned) {
+        r.x = 40; r.y = curY; r.pinned = 0;
+        toSave.push({ kind: "node", id: r.id, x: r.x, y: r.y, pinned: false });
+      }
+    }
+    const myJobs = toolJobs.filter(j => j.node_id === r.id);
+    if (!myJobs.length) { curY += 76; continue; }
+
+    let jobY = r.y;
+    for (const j of myJobs) {
+      if (force || j.x == null || j.y == null) {
+        if (force || !j.pinned) {
+          j.x = (r.x || 40) + 290; j.y = jobY; j.pinned = 0;
+          toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
+        }
+      }
+      const children = state.nodes.filter(n => n.created_by_job_id === j.id);
+      let childY = j.y;
+      for (const ch of children) {
+        if (force || ch.x == null || ch.y == null) {
+          if (force || !ch.pinned) {
+            ch.x = (j.x || 330) + 330; ch.y = childY; ch.pinned = 0;
+            toSave.push({ kind: "node", id: ch.id, x: ch.x, y: ch.y, pinned: false });
+          }
+        }
+        childY += 54;
+      }
+      jobY = Math.max(childY + 24, (j.y || jobY) + 170);
+    }
+    curY = Math.max(curY + 80, jobY + 30);
+  }
+  if (toSave.length) api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: toSave }) });
+}
+
+// ---------- Rendering ----------
+function clusterById(id) { return state.clusters.find(c => c.id === id); }
+
+function getNodeBox(id) {
+  const el = nodesLayer.querySelector(`[data-node-id="${id}"]`);
+  const n = state.nodes.find(x => x.id === id);
+  if (!n) return null;
+  return { x: n.x || 0, y: n.y || 0, w: el ? el.offsetWidth : 200, h: el ? el.offsetHeight : 44 };
+}
+
+function getJobBox(id) {
+  const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
+  const j = jobs.find(x => x.id === id);
+  if (!j) return null;
+  return { x: j.x || 0, y: j.y || 0, w: el ? el.offsetWidth : 260, h: el ? el.offsetHeight : 120 };
+}
+
+function bezierPath(x1, y1, x2, y2) {
+  const dx = Math.max(50, Math.abs(x2 - x1) * 0.45);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+function renderEdges() {
+  edgesSvg.innerHTML = "";
+  const toolJobs = visibleToolJobs();
+  const jobIds = new Set(toolJobs.map(j => j.id));
+
+  // Source node -> Tool Card (solid)
+  for (const j of toolJobs) {
+    const src = getNodeBox(j.node_id);
+    const jb = getJobBox(j.id);
+    if (!src || !jb) continue;
+    edgesSvg.appendChild(svgEl("path", {
+      d: bezierPath(src.x + src.w, src.y + src.h / 2, jb.x, jb.y + 24),
+      fill: "none", stroke: "#52525b", "stroke-width": 1.3,
+    }));
+    // Tool Card -> created nodes (dashed fan)
+    if (collapsedJobs.has(j.id)) continue;
+    for (const ch of state.nodes) {
+      if (ch.created_by_job_id !== j.id) continue;
+      if (searchFilter && !searchFilter.has(ch.id)) continue;
+      const cb = getNodeBox(ch.id);
+      if (!cb) continue;
+      edgesSvg.appendChild(svgEl("path", {
+        d: bezierPath(jb.x + jb.w, jb.y + 42, cb.x, cb.y + cb.h / 2),
+        fill: "none", stroke: "#3f3f46", "stroke-width": 1.2, "stroke-dasharray": "4 4",
+      }));
+    }
+  }
+
+  // Confirmed / manual edges (skip edges already represented by tool fan)
+  for (const e of state.edges) {
+    if (!activeEdges.has(e.edge_type)) continue;
+    if (e.created_by_job_id && jobIds.has(e.created_by_job_id)) continue;
+    if (searchFilter && (!searchFilter.has(e.source_id) || !searchFilter.has(e.target_id))) continue;
+    const s = getNodeBox(e.source_id), t = getNodeBox(e.target_id);
+    if (!s || !t) continue;
+    edgesSvg.appendChild(svgEl("path", {
+      d: bezierPath(s.x + s.w, s.y + s.h / 2, t.x, t.y + t.h / 2),
+      fill: "none",
+      stroke: e.edge_type === "SAME_AS" ? "#e4e4e7" : "#52525b",
+      "stroke-width": e.edge_type === "SAME_AS" ? 1.8 : 1.2,
+    }));
+  }
+}
+
+function renderDrawings() {
+  drawSvg.innerHTML = "";
+  for (const d of state.drawings || []) {
+    let pts = [];
+    try { pts = JSON.parse(d.points_json); } catch {}
+    if (pts.length < 2) continue;
+    const pStr = "M " + pts.map(p => `${p[0]} ${p[1]}`).join(" L ");
+    const el = svgEl("path", {
+      d: pStr, fill: "none", stroke: d.color || "#e4e4e7", "stroke-width": d.width || 2,
+      "stroke-linecap": "round", "stroke-linejoin": "round", "data-drawing-id": d.id,
+    });
+    el.onclick = async (ev) => {
+      if (mode !== "eraser") return;
+      ev.stopPropagation();
+      await api(`/api/drawings/${d.id}`, { method: "DELETE" });
+      state.drawings = state.drawings.filter(x => x.id !== d.id);
+      renderDrawings();
+    };
+    drawSvg.appendChild(el);
+  }
+}
+
+function attachDrag(el, kind, item) {
+  el.onpointerdown = (e) => {
+    if (e.button !== 0 || mode !== "select" || spaceDown) return;
+    if (e.target.tagName === "BUTTON") return;
+    e.stopPropagation();
+    const startX = e.clientX, startY = e.clientY;
+    const origX = item.x || 0, origY = item.y || 0;
+    let moved = false, raf = 0;
+    el.setPointerCapture(e.pointerId);
+    el.onpointermove = (ev) => {
+      const dx = (ev.clientX - startX) / vz, dy = (ev.clientY - startY) / vz;
+      if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+      item.x = origX + dx; item.y = origY + dy; item.pinned = 1;
+      el.style.left = item.x + "px"; el.style.top = item.y + "px";
+      if (!raf) raf = requestAnimationFrame(() => { renderEdges(); raf = 0; });
+    };
+    el.onpointerup = () => {
+      el.onpointermove = null; el.onpointerup = null;
+      if (moved) queuePosition(kind, item.id, item.x, item.y, true);
+    };
+  };
+}
+
+function renderNodesAndTools() {
+  nodesLayer.innerHTML = "";
+  const toolJobs = visibleToolJobs();
+  const hiddenChildren = new Set();
+  for (const j of toolJobs) {
+    if (collapsedJobs.has(j.id)) {
+      state.nodes.forEach(n => { if (n.created_by_job_id === j.id) hiddenChildren.add(n.id); });
+    }
+  }
+
+  for (const n of state.nodes) {
+    if (hiddenChildren.has(n.id)) continue;
+    if (searchFilter && !searchFilter.has(n.id)) continue;
+    const el = document.createElement("div");
+    const isNote = n.type === "note";
+    el.className = "node-card" + (isNote ? " note" : "");
+    el.dataset.nodeId = n.id;
+    el.style.left = (n.x || 0) + "px";
+    el.style.top = (n.y || 0) + "px";
+    const cl = n.cluster_id ? clusterById(n.cluster_id) : null;
+    const conf = (n.confidence || "medium").toLowerCase();
+    el.innerHTML =
+      (cl ? `<div class="cluster-pill"><span class="dot" style="background:${cl.color}"></span>${cl.name}</div>` : "") +
+      `<div class="node-head"><span class="node-type">${n.type}</span><span class="conf-badge ${conf}">${conf[0].toUpperCase()}</span></div>` +
+      `<div class="node-val" title="${n.label || n.value}">${n.label || n.value}</div>`;
+    attachDrag(el, "node", n);
+    el.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openNodeCtx(n, e.clientX, e.clientY); };
+    el.onclick = async (e) => {
+      if (mode === "connect") {
+        e.stopPropagation();
+        if (!connectSource) { connectSource = n; status(`connect: click target for #${n.id}`); return; }
+        if (connectSource.id !== n.id) {
+          await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: connectSource.id, target_id: n.id, edge_type: "MENTIONED_IN" }) });
+          connectSource = null; setMode("select"); await loadCase();
+        }
+      }
+    };
+    nodesLayer.appendChild(el);
+  }
+
+  // Tool Result Cards
+  for (const j of toolJobs) {
+    const el = document.createElement("div");
+    el.className = "tool-card";
+    el.dataset.jobId = j.id;
+    el.style.left = (j.x || 0) + "px";
+    el.style.top = (j.y || 0) + "px";
+    const tab = toolTab[j.id] || "struct";
+    const stCls = j.status === "error" ? "err" : (j.result_status === "unknown" ? "warn" : "ok");
+    const stLbl = j.status === "error" ? "ERROR" : (j.result_status === "found" ? "SUCCESS" : (j.result_status || j.status).toUpperCase());
+    let parsed = null;
+    try { parsed = j.result_json ? JSON.parse(j.result_json) : null; } catch {}
+    const pivots = parsed?.pivots || [];
+    const chips = pivots.slice(0, 8).map(p => `<span class="chip" title="${p.value}">${p.type}: ${p.value}</span>`).join("");
+    const collapsed = collapsedJobs.has(j.id);
+    el.innerHTML = `
+      <div class="tool-head">
+        <strong>${j.tool}</strong>
+        <span class="badge ${stCls}">${stLbl}</span>
+      </div>
+      <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Target: ${j.normalized_value} · Found: ${pivots.length}</div>
+      <div class="tabs">
+        <button data-tab="struct" class="${tab === "struct" ? "active" : ""}">Structured</button>
+        <button data-tab="raw" class="${tab === "raw" ? "active" : ""}">Raw JSON</button>
+        <button data-fold="1">${collapsed ? "▸" : "▾"}</button>
+      </div>
+      ${tab === "raw"
+        ? `<div class="raw-box">${(j.result_json || j.error || "{}").slice(0, 3000)}</div>`
+        : (chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${j.error || "no pivots"}</div>`)}`;
+    el.querySelectorAll("button[data-tab]").forEach(b => {
+      b.onclick = (ev) => { ev.stopPropagation(); toolTab[j.id] = b.dataset.tab; renderAll(); };
+    });
+    el.querySelector("button[data-fold]").onclick = (ev) => {
+      ev.stopPropagation();
+      collapsed ? collapsedJobs.delete(j.id) : collapsedJobs.add(j.id);
+      renderAll();
+    };
+    attachDrag(el, "job", j);
+    nodesLayer.appendChild(el);
+  }
+}
+
+function renderAll() {
+  renderNodesAndTools();
+  renderEdges();
+  renderDrawings();
   renderSideLists();
+  applyTransform();
 }
 
 function renderSideLists() {
+  $("edgeFilters").innerHTML = EDGE_TYPES.map(t =>
+    `<label style="display:block;margin-bottom:2px"><input type="checkbox" data-et="${t}" ${activeEdges.has(t) ? "checked" : ""}> ${t}</label>`
+  ).join("");
+  $("edgeFilters").querySelectorAll("input").forEach(el => {
+    el.onchange = () => { el.checked ? activeEdges.add(el.dataset.et) : activeEdges.delete(el.dataset.et); renderEdges(); };
+  });
   $("clusterList").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
         const cnt = state.nodes.filter(n => n.cluster_id === c.id).length;
         return `<div class="item"><span class="dot" style="background:${c.color}"></span>${c.name} <span class="muted">${cnt}</span></div>`;
       }).join("")
     : "none";
-
   $("jobList").innerHTML = jobs.length
-    ? jobs.slice(0, 12).map(j =>
-        `<div class="item"><div>#${j.id} ${j.tool} <span class="muted">${j.status}/${j.result_status||"-"}</span></div>
-         ${j.status === "done" ? `<button data-rb="${j.id}">Rollback</button>` : ""}</div>`
+    ? jobs.slice(0, 14).map(j =>
+        `<div class="item" style="display:flex;justify-content:space-between;align-items:center">
+          <span style="overflow:hidden;text-overflow:ellipsis">#${j.id} ${j.tool} <span class="muted">${j.result_status || j.status}</span></span>
+          ${j.status === "done" ? `<button data-rb="${j.id}">↩</button>` : ""}
+        </div>`
       ).join("")
     : "none";
-  $("jobList").querySelectorAll("button[data-rb]").forEach(btn => {
-    btn.onclick = async () => {
-      await api(`/api/jobs/${btn.dataset.rb}/rollback`, { method: "POST" });
-      await loadCase();
-    };
-  });
-
-  $("edgeList").innerHTML = state.edges.length
-    ? state.edges.slice(0, 20).map(e =>
-        `<div class="item">${e.source_id} → ${e.target_id} <span class="muted">${e.edge_type}</span> <button data-del="${e.id}">×</button></div>`
-      ).join("")
-    : "none";
-  $("edgeList").querySelectorAll("button[data-del]").forEach(btn => {
-    btn.onclick = async () => {
-      await api(`/api/edges/${btn.dataset.del}`, { method: "DELETE" });
-      await loadCase();
-    };
+  $("jobList").querySelectorAll("button[data-rb]").forEach(b => {
+    b.onclick = async () => { await api(`/api/jobs/${b.dataset.rb}/rollback`, { method: "POST" }); await loadCase(); };
   });
 }
 
-async function loadCases() {
-  const cases = await api("/api/cases");
-  if (!cases.length) {
-    const c = await api("/api/cases", { method: "POST", body: JSON.stringify({ name: "Default" }) });
-    cases.push(c);
+// ---------- Viewport Pan/Zoom & Pencil ----------
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll("#dock button[data-mode]").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
+  $("pencilPalette").classList.toggle("open", m === "pencil");
+  viewport.classList.toggle("pan", m === "pan");
+  viewport.classList.toggle("draw", m === "pencil");
+  drawSvg.classList.toggle("eraser", m === "eraser");
+  if (m !== "connect") connectSource = null;
+  status(m);
+}
+document.querySelectorAll("#dock button[data-mode]").forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+document.querySelectorAll("#pencilPalette .swatch").forEach(b => {
+  b.onclick = () => {
+    penColor = b.dataset.col;
+    document.querySelectorAll("#pencilPalette .swatch").forEach(x => x.classList.remove("active"));
+    b.classList.add("active");
+  };
+});
+$("undoDrawBtn").onclick = async () => {
+  const last = state.drawings[state.drawings.length - 1];
+  if (!last) return;
+  await api(`/api/drawings/${last.id}`, { method: "DELETE" });
+  state.drawings.pop();
+  renderDrawings();
+};
+
+viewport.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 0.91;
+  const nz = Math.max(0.25, Math.min(2.5, vz * factor));
+  vx = e.clientX - (e.clientX - vx) * (nz / vz);
+  vy = e.clientY - (e.clientY - vy) * (nz / vz);
+  vz = nz;
+  applyTransform();
+}, { passive: false });
+
+viewport.addEventListener("pointerdown", (e) => {
+  hideMenus();
+  if (e.button === 1 || mode === "pan" || spaceDown) {
+    viewport.classList.add("panning");
+    const sx = e.clientX - vx, sy = e.clientY - vy;
+    const move = (ev) => { vx = ev.clientX - sx; vy = ev.clientY - sy; applyTransform(); };
+    const up = () => { viewport.classList.remove("panning"); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return;
   }
-  $("caseSel").innerHTML = cases.map(c => `<option value="${c.id}">${c.name} (#${c.id})</option>`).join("");
-  if (!caseId) caseId = cases[0].id;
-  $("caseSel").value = caseId;
-  await loadCase();
-}
-
-async function loadCase() {
-  if (!caseId) return;
-  state = await api(`/api/cases/${caseId}/graph`);
-  jobs = await api(`/api/cases/${caseId}/jobs`);
-  drawGraph();
-  status(`${state.nodes.length} nodes · ${state.edges.length} edges`);
-}
-
-function openModal(html) { $("modalBox").innerHTML = html; $("modal").style.display = "flex"; }
-function closeModal() { $("modal").style.display = "none"; }
-$("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeModal(); $("ctx").style.display = "none"; mergeSource = null; }
+  if (mode === "text" && e.button === 0) {
+    const pos = screenToWorld(e.clientX, e.clientY);
+    const txt = prompt("Note text:");
+    if (!txt) return;
+    api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "note", value: txt }) }).then(async (res) => {
+      await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: res.id, x: pos.x, y: pos.y, pinned: true }] }) });
+      setMode("select");
+      await loadCase();
+    });
+    return;
+  }
+  if (mode === "pencil" && e.button === 0) {
+    const pts = [];
+    const p0 = screenToWorld(e.clientX, e.clientY);
+    pts.push([Math.round(p0.x), Math.round(p0.y)]);
+    const live = svgEl("path", { fill: "none", stroke: penColor, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    drawSvg.appendChild(live);
+    const move = (ev) => {
+      const p = screenToWorld(ev.clientX, ev.clientY);
+      pts.push([Math.round(p.x), Math.round(p.y)]);
+      live.setAttribute("d", "M " + pts.map(pt => `${pt[0]} ${pt[1]}`).join(" L "));
+    };
+    const up = async () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (pts.length >= 2) {
+        const saved = await api("/api/drawings", { method: "POST", body: JSON.stringify({ case_id: caseId, color: penColor, width: 2, points_json: JSON.stringify(pts) }) });
+        state.drawings.push(saved);
+      }
+      renderDrawings();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
 });
 
-function openCtx(nodeId, x, y) {
-  ctxNode = state.nodes.find(n => String(n.id) === String(nodeId));
-  if (!ctxNode) return;
-  document.querySelectorAll("#ctx .sub").forEach(s => s.classList.remove("open"));
-  const compat = tools.filter(t => (t.accepts || []).includes(ctxNode.type));
-  const doneTools = new Set(jobs.filter(j => j.node_id === ctxNode.id && j.status === "done").map(j => j.tool));
+viewport.oncontextmenu = (e) => {
+  e.preventDefault();
+  hideMenus();
+  lastCanvasPos = screenToWorld(e.clientX, e.clientY);
+  const m = $("canvasCtx");
+  m.style.left = Math.min(e.clientX, window.innerWidth - 250) + "px";
+  m.style.top = Math.min(e.clientY, window.innerHeight - 240) + "px";
+  m.style.display = "block";
+};
+
+// ---------- Node & Canvas Context Menus ----------
+function openNodeCtx(node, x, y) {
+  hideMenus();
+  ctxNode = node;
+  document.querySelectorAll("#nodeCtx .sub").forEach(s => s.classList.remove("open"));
+  const compat = tools.filter(t => (t.accepts || []).includes(node.type));
+  const doneTools = new Set(jobs.filter(j => j.node_id === node.id && j.status === "done").map(j => j.tool));
   $("subCheck").innerHTML = compat.length
     ? compat.map(t => {
         const noKey = t.configured === false;
         const ran = doneTools.has(t.name);
         const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
         return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
-      }).join("") +
-      `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
-    : `<span class="muted">no tool for ${ctxNode.type}</span>`;
+      }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
+    : `<span class="muted">no tool for ${node.type}</span>`;
   if ($("runChecksBtn")) {
     $("runChecksBtn").onclick = async () => {
       const chosen = [...$("subCheck").querySelectorAll("input:checked")].map(i => i.value);
-      $("ctx").style.display = "none";
+      hideMenus();
       for (const tool of chosen) {
         status(`running ${tool}...`);
-        await api(`/api/cases/${caseId}/jobs`, {
-          method: "POST",
-          body: JSON.stringify({ node_id: ctxNode.id, tool, type: ctxNode.type, value: ctxNode.value }),
-        });
+        await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: node.id, tool, type: node.type, value: node.value }) });
       }
       await loadCase();
     };
   }
+  $("urlQuick").style.display = (node.type === "profile_url" || node.type === "url") ? "block" : "none";
+  $("nameQuick").style.display = (node.type === "display_name" || node.type === "person") ? "block" : "none";
+  $("actRemoveCluster").style.display = node.cluster_id ? "block" : "none";
   $("subAddCluster").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
         const cnt = state.nodes.filter(n => n.cluster_id === c.id).length;
         return `<button class="act" data-cl="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name} <span class="muted" style="float:right">${cnt}</span></button>`;
       }).join("")
     : `<span class="muted">no clusters</span>`;
-  $("subAddCluster").querySelectorAll("button[data-cl]").forEach(btn => {
-    btn.onclick = async () => {
-      await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: Number(btn.dataset.cl) }) });
-      $("ctx").style.display = "none";
-      await loadCase();
+  $("subAddCluster").querySelectorAll("button[data-cl]").forEach(b => {
+    b.onclick = async () => {
+      await api(`/api/nodes/${node.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: Number(b.dataset.cl) }) });
+      hideMenus(); await loadCase();
     };
   });
-  const ctx = $("ctx");
-  $("urlQuick").style.display = (ctxNode.type === "profile_url" || ctxNode.type === "url") ? "block" : "none";
-  $("nameQuick").style.display = (ctxNode.type === "display_name" || ctxNode.type === "person") ? "block" : "none";
-  ctx.style.left = Math.min(x, window.innerWidth - 250) + "px";
-  ctx.style.top = Math.min(y, window.innerHeight - 300) + "px";
-  ctx.style.display = "block";
+  $("subType").innerHTML = ENTITY_TYPES.map(t => `<button class="act" data-nt="${t}">${t}</button>`).join("");
+  $("subType").querySelectorAll("button[data-nt]").forEach(b => {
+    b.onclick = async () => {
+      await api(`/api/nodes/${node.id}/type`, { method: "PATCH", body: JSON.stringify({ type: b.dataset.nt }) });
+      hideMenus(); await loadCase();
+    };
+  });
+  const m = $("nodeCtx");
+  m.style.left = Math.min(x, window.innerWidth - 250) + "px";
+  m.style.top = Math.min(y, window.innerHeight - 340) + "px";
+  m.style.display = "block";
 }
 
-renderer.on("clickNode", ({ node, event }) => {
-  if (mergeSource !== null) {
-    const tgt = Number(node);
-    if (tgt !== mergeSource) {
-      api(`/api/cases/${caseId}/merge`, { method: "POST", body: JSON.stringify({ source_id: mergeSource, target_id: tgt }) }).then(loadCase);
-    }
-    mergeSource = null;
-    status("merged");
-    return;
-  }
-  openCtx(node, event.x, event.y + 42);
-});
-renderer.on("clickStage", () => { $("ctx").style.display = "none"; });
-
-document.querySelectorAll("#ctx button[data-sub]").forEach(b => {
-  b.onclick = () => $(b.dataset.sub).classList.toggle("open");
-});
-function safeUrl(v) {
-  const s = String(v || "").trim();
-  return /^https?:\/\//i.test(s) ? s : `https://${s}`;
-}
-$("actOpenUrl").onclick = () => {
-  window.open(safeUrl(ctxNode.value), "_blank", "noopener,noreferrer");
-  $("ctx").style.display = "none";
-};
-$("actCopyUrl").onclick = async () => {
-  await navigator.clipboard.writeText(safeUrl(ctxNode.value));
-  $("ctx").style.display = "none";
-  status("url copied");
-};
+document.querySelectorAll("#nodeCtx button[data-sub]").forEach(b => { b.onclick = () => $(b.dataset.sub).classList.toggle("open"); });
+$("actOpenUrl").onclick = () => { window.open(safeUrl(ctxNode.value), "_blank", "noopener,noreferrer"); hideMenus(); };
+$("actCopyUrl").onclick = async () => { await navigator.clipboard.writeText(safeUrl(ctxNode.value)); hideMenus(); status("url copied"); };
 $("actExtractDomain").onclick = async () => {
   try {
     const host = new URL(safeUrl(ctxNode.value)).hostname.replace(/^www\./, "");
     const d = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "domain", value: host }) });
     await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: ctxNode.id, target_id: d.id, edge_type: "MENTIONED_IN" }) });
-    $("ctx").style.display = "none";
-    await loadCase();
-  } catch (err) {
-    status("invalid url");
-  }
+    hideMenus(); await loadCase();
+  } catch { status("invalid url"); }
 };
 $("actAsUsername").onclick = async () => {
   const guess = String(ctxNode.value || "").split("·")[0].trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9._-]/g, "").toLowerCase();
@@ -335,25 +746,22 @@ $("actAsUsername").onclick = async () => {
   if (!handle) return;
   const u = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: handle }) });
   await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: ctxNode.id, target_id: u.id, edge_type: "REGISTERED_WITH" }) });
-  $("ctx").style.display = "none";
-  await loadCase();
+  hideMenus(); await loadCase();
 };
 $("actEdit").onclick = async () => {
   const label = prompt("Edit text:", ctxNode.label || ctxNode.value);
   if (label === null) return;
   await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ label }) });
-  $("ctx").style.display = "none";
-  await loadCase();
+  hideMenus(); await loadCase();
 };
 $("actComment").onclick = async () => {
   const text = prompt("Comment:");
   if (!text) return;
   await api(`/api/nodes/${ctxNode.id}/comments`, { method: "POST", body: JSON.stringify({ case_id: caseId, text }) });
-  $("ctx").style.display = "none";
-  await loadCase();
+  hideMenus(); await loadCase();
 };
 $("actSource").onclick = async () => {
-  $("ctx").style.display = "none";
+  hideMenus();
   const comments = state.comments.filter(c => c.node_id === ctxNode.id).map(c => `<div class="item">${c.text}</div>`).join("");
   let vaultHtml = "";
   if (ctxNode.sha256) {
@@ -361,17 +769,15 @@ $("actSource").onclick = async () => {
   }
   openModal(`
     <strong>Data source: ${ctxNode.value}</strong>
-    <div class="muted" style="margin:6px 0">origin: ${ctxNode.origin_source||"-"} · url: ${ctxNode.evidence_url||"-"} · sha256: ${ctxNode.sha256||"-"}</div>
-    ${vaultHtml}
-    <h4>Comments</h4>${comments || '<div class="muted">none</div>'}
-    <div class="row" style="margin-top:10px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
+    <div class="muted" style="margin:6px 0">origin: ${ctxNode.origin_source || "-"} · url: ${ctxNode.evidence_url || "-"} · sha256: ${ctxNode.sha256 || "-"}</div>
+    ${vaultHtml}<h4>Comments</h4>${comments || '<div class="muted">none</div>'}
+    <div class="row" style="margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
   `);
 };
 $("subConf").querySelectorAll("button[data-conf]").forEach(b => {
   b.onclick = async () => {
     await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ confidence: b.dataset.conf }) });
-    $("ctx").style.display = "none";
-    await loadCase();
+    hideMenus(); await loadCase();
   };
 });
 $("clCreateBtn").onclick = async () => {
@@ -379,48 +785,50 @@ $("clCreateBtn").onclick = async () => {
   if (!name) return;
   const cl = await api(`/api/cases/${caseId}/clusters`, { method: "POST", body: JSON.stringify({ name, color: $("clColor").value }) });
   await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: cl.id }) });
-  $("clName").value = "";
-  $("ctx").style.display = "none";
-  await loadCase();
+  $("clName").value = ""; hideMenus(); await loadCase();
+};
+$("actRemoveCluster").onclick = async () => {
+  await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ clear_cluster: true }) });
+  hideMenus(); await loadCase();
+};
+$("actDelete").onclick = async () => {
+  await api(`/api/nodes/${ctxNode.id}`, { method: "DELETE" });
+  hideMenus(); await loadCase();
 };
 
-$("addNodeBtn").onclick = async () => {
-  const value = $("nodeVal").value.trim();
-  if (!value) return;
-  await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: $("nodeType").value, value }) });
-  $("nodeVal").value = "";
+// Empty canvas menu handlers
+$("cNewCard").onclick = () => {
+  hideMenus();
+  openModal(`
+    <strong>+ New card</strong>
+    <div class="row" style="margin:8px 0">
+      <select id="ncType">${ENTITY_TYPES.map(t => `<option>${t}</option>`).join("")}</select>
+      <input id="ncVal" placeholder="value" style="flex:1" />
+      <button id="ncAdd" class="primary">Add</button>
+    </div>
+  `);
+  $("ncAdd").onclick = async () => {
+    const v = $("ncVal").value.trim();
+    if (!v) return;
+    const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: $("ncType").value, value: v }) });
+    await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: r.id, x: lastCanvasPos.x, y: lastCanvasPos.y, pinned: true }] }) });
+    closeModal(); await loadCase();
+  };
+};
+$("cPlainText").onclick = async () => {
+  hideMenus();
+  const txt = prompt("Plain text note:");
+  if (!txt) return;
+  const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "note", value: txt }) });
+  await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: r.id, x: lastCanvasPos.x, y: lastCanvasPos.y, pinned: true }] }) });
   await loadCase();
 };
-$("newCaseBtn").onclick = async () => {
-  const name = prompt("Case name:");
-  if (!name) return;
-  const c = await api("/api/cases", { method: "POST", body: JSON.stringify({ name }) });
-  caseId = c.id;
-  await loadCases();
-};
-$("caseSel").onchange = async (e) => { caseId = Number(e.target.value); await loadCase(); };
-$("mergeBtn").onclick = () => {
-  if (!ctxNode) { status("click a node first"); return; }
-  mergeSource = ctxNode.id;
-  status(`merge: click target for #${mergeSource}`);
-};
-$("searchBox").oninput = async (e) => {
-  const q = e.target.value.trim();
-  if (!q) { drawGraph(); return; }
-  try {
-    const res = await api(`/api/cases/${caseId}/search?q=${encodeURIComponent(q)}`);
-    drawGraph(new Set(res.map(n => n.id)));
-  } catch {}
-};
-$("bulkBtn").onclick = () => {
+$("cBulkIoc").onclick = () => {
+  hideMenus();
   openModal(`
     <strong>Bulk IOC Import</strong>
     <textarea id="bulkTxt" rows="6" style="width:100%;margin:8px 0" placeholder="Paste text/CSV..."></textarea>
-    <div class="row">
-      <button id="bulkPrev" class="primary">Extract</button>
-      <button id="bulkCommit">Commit selected</button>
-      <button onclick="document.getElementById('modal').style.display='none'">Close</button>
-    </div>
+    <div class="row"><button id="bulkPrev" class="primary">Extract</button><button id="bulkCommit">Commit selected</button></div>
     <div id="bulkOut"></div>
   `);
   let found = [];
@@ -431,85 +839,116 @@ $("bulkBtn").onclick = () => {
   };
   $("bulkCommit").onclick = async () => {
     const picked = [...$("bulkOut").querySelectorAll("input:checked")].map(el => found[Number(el.dataset.i)]);
-    for (const it of picked) {
-      await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: it.type, value: it.raw }) });
-    }
-    closeModal();
-    await loadCase();
+    for (const it of picked) await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: it.type, value: it.raw }) });
+    closeModal(); await loadCase();
   };
 };
+$("cFileMeta").onclick = async () => {
+  hideMenus();
+  const p = prompt("Local file path (PDF/DOCX/image):");
+  if (!p) return;
+  const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "file_path", value: p }) });
+  await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: r.id, x: lastCanvasPos.x, y: lastCanvasPos.y, pinned: true }] }) });
+  await loadCase();
+};
+$("cCrypto").onclick = async () => {
+  hideMenus();
+  const w = prompt("Crypto wallet (BTC/ETH/TRC-20/TON):");
+  if (!w) return;
+  const t = w.startsWith("0x") ? "eth" : w.startsWith(("EQ")) || w.startsWith("UQ") ? "ton" : w.startsWith("T") ? "trc20" : "btc";
+  const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: t, value: w }) });
+  await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: r.id, tool: "crypto_trace", type: t, value: w }) });
+  await loadCase();
+};
 
+// ---------- Controls & Modals ----------
+$("leftToggle").onclick = () => {
+  const c = $("leftPanel").classList.toggle("collapsed");
+  $("leftToggle").classList.toggle("collapsed", c);
+  $("leftToggle").textContent = c ? "›" : "‹";
+};
+$("fitBtn").onclick = () => {
+  if (!state.nodes.length) { vx = 320; vy = 80; vz = 1; applyTransform(); return; }
+  const xs = state.nodes.map(n => n.x || 0), ys = state.nodes.map(n => n.y || 0);
+  const minX = Math.min(...xs), maxX = Math.max(...xs) + 260;
+  const minY = Math.min(...ys), maxY = Math.max(...ys) + 120;
+  vz = Math.max(0.3, Math.min(1.2, Math.min((window.innerWidth - 360) / (maxX - minX + 80), (window.innerHeight - 100) / (maxY - minY + 80))));
+  vx = 300 - minX * vz; vy = 50 - minY * vz;
+  applyTransform();
+};
+$("layoutBtn").onclick = () => { autoLayout(true); renderAll(); status("auto-layout"); };
 $("timelineBtn").onclick = () => {
-  const dated = state.nodes
-    .map(n => ({ ...n, ts: n.valid_from || n.created_at }))
-    .filter(n => n.ts)
-    .sort((a, b) => a.ts.localeCompare(b.ts));
+  const dated = state.nodes.map(n => ({ ...n, ts: n.valid_from || n.created_at })).filter(n => n.ts).sort((a, b) => a.ts.localeCompare(b.ts));
   const hours = new Array(24).fill(0);
   dated.forEach(n => { const d = new Date(n.ts); if (!isNaN(d)) hours[d.getUTCHours()]++; });
   const maxH = Math.max(1, ...hours);
-  const bars = hours.map((c, h) =>
-    `<div title="${h}:00 UTC (${c})" style="flex:1;height:${Math.round((c / maxH) * 44) + 2}px;background:${c ? "#A1A1AA" : "#27272A"}"></div>`
-  ).join("");
-  const rows = dated.slice(-40).reverse().map(n =>
-    `<div class="item"><span class="muted">${n.ts}</span> · [${n.type}] ${n.label || n.value}</div>`
-  ).join("") || '<div class="muted">no events</div>';
-  openModal(`
-    <strong>Timeline (UTC activity)</strong>
-    <div style="display:flex;align-items:flex-end;gap:2px;height:52px;margin:10px 0 4px">${bars}</div>
-    <div class="muted" style="display:flex;justify-content:space-between;margin-bottom:10px"><span>00h</span><span>12h</span><span>23h</span></div>
-    ${rows}
-    <div class="row" style="margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
-  `);
+  const bars = hours.map((c, h) => `<div title="${h}:00 UTC (${c})" style="flex:1;height:${Math.round((c / maxH) * 44) + 2}px;background:${c ? "#a1a1aa" : "#27272a"}"></div>`).join("");
+  openModal(`<strong>Timeline (UTC)</strong><div style="display:flex;align-items:flex-end;gap:2px;height:52px;margin:10px 0">${bars}</div>` +
+    (dated.slice(-30).reverse().map(n => `<div class="item"><span class="muted">${n.ts}</span> · [${n.type}] ${n.label || n.value}</div>`).join("") || '<div class="muted">none</div>'));
 };
-
 $("unknownBtn").onclick = () => {
   const unk = jobs.filter(j => j.result_status === "unknown" || j.status === "error");
-  const rows = unk.map(j =>
-    `<div class="item">#${j.id} <strong>${j.tool}</strong> · ${j.normalized_value}<div class="muted">${j.error || j.status}</div></div>`
-  ).join("") || '<div class="muted">no blocked/unknown jobs</div>';
-  openModal(`
-    <strong>Unknown / Manual Review Queue (${unk.length})</strong>
-    <div style="margin-top:8px">${rows}</div>
-    <div class="row" style="margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
-  `);
+  openModal(`<strong>Unknown Queue (${unk.length})</strong><div style="margin-top:8px">` +
+    (unk.map(j => `<div class="item">#${j.id} <strong>${j.tool}</strong> · ${j.normalized_value}<div class="muted">${j.error || j.status}</div></div>`).join("") || '<div class="muted">empty</div>') + `</div>`);
 };
-
 $("dorksBtn").onclick = () => {
   const seed = ctxNode ? ctxNode.value : "";
-  openModal(`
-    <strong>Google Dorks Generator</strong>
-    <div class="row" style="margin:8px 0">
-      <input id="dorkQ" value="${seed}" placeholder="username, email, domain..." style="flex:1" />
-      <button id="dorkGen" class="primary">Build</button>
-    </div>
-    <div id="dorkOut"></div>
-    <div class="row" style="margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
-  `);
+  openModal(`<strong>Google Dorks</strong><div class="row" style="margin:8px 0"><input id="dorkQ" value="${seed}" style="flex:1" /><button id="dorkGen" class="primary">Build</button></div><div id="dorkOut"></div>`);
   const render = () => {
-    const q = $("dorkQ").value.trim();
-    if (!q) { $("dorkOut").innerHTML = ""; return; }
-    const e = encodeURIComponent;
-    const links = [
+    const q = $("dorkQ").value.trim(); if (!q) return; const e = encodeURIComponent;
+    $("dorkOut").innerHTML = [
       ["Exact mention", `https://www.google.com/search?q=${e(`"${q}"`)}`],
       ["Site search", `https://www.google.com/search?q=${e(`site:${q}`)}`],
-      ["Docs (PDF/DOCX/XLSX)", `https://www.google.com/search?q=${e(`"${q}" (filetype:pdf OR filetype:docx OR filetype:xlsx)`)}`],
-      ["Pastes", `https://www.google.com/search?q=${e(`"${q}" (site:pastebin.com OR site:ghostbin.com OR site:rentry.co)`)}`],
-      ["Code / GitHub", `https://www.google.com/search?q=${e(`"${q}" site:github.com`)}`],
-    ];
-    $("dorkOut").innerHTML = links.map(([name, url]) =>
-      `<div class="item"><a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#E4E4E7">${name}</a></div>`
-    ).join("");
+      ["Docs", `https://www.google.com/search?q=${e(`"${q}" (filetype:pdf OR filetype:docx OR filetype:xlsx)`)}`],
+      ["Pastes", `https://www.google.com/search?q=${e(`"${q}" (site:pastebin.com OR site:rentry.co)`)}`],
+      ["GitHub", `https://www.google.com/search?q=${e(`"${q}" site:github.com`)}`],
+    ].map(([l, u]) => `<div class="item"><a href="${u}" target="_blank" rel="noopener noreferrer" style="color:#e4e4e7">${l}</a></div>`).join("");
   };
-  $("dorkGen").onclick = render;
-  render();
+  $("dorkGen").onclick = render; render();
+};
+$("exportBtn").onclick = () => window.open(`/api/cases/${caseId}/export?format=md`, "_blank");
+$("newCaseBtn").onclick = async () => {
+  const name = prompt("Case name:"); if (!name) return;
+  const c = await api("/api/cases", { method: "POST", body: JSON.stringify({ name }) });
+  caseId = c.id; await loadCases();
+};
+$("caseSel").onchange = async (e) => { caseId = Number(e.target.value); await loadCase(); };
+$("searchBox").oninput = async (e) => {
+  const q = e.target.value.trim();
+  if (!q) { searchFilter = null; renderAll(); return; }
+  try {
+    const res = await api(`/api/cases/${caseId}/search?q=${encodeURIComponent(q)}`);
+    searchFilter = new Set(res.map(n => n.id));
+    renderAll();
+  } catch {}
 };
 
-$("exportBtn").onclick = () => {
-  window.open(`/api/cases/${caseId}/export?format=md`, "_blank");
-};
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") spaceDown = true;
+  if (e.key === "Escape") { hideMenus(); closeModal(); setMode("select"); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && mode === "pencil") { e.preventDefault(); $("undoDrawBtn").click(); }
+});
+document.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = false; });
+
+async function loadCases() {
+  const cases = await api("/api/cases");
+  if (!cases.length) cases.push(await api("/api/cases", { method: "POST", body: JSON.stringify({ name: "Default" }) }));
+  $("caseSel").innerHTML = cases.map(c => `<option value="${c.id}">${c.name} (#${c.id})</option>`).join("");
+  if (!caseId) caseId = cases[0].id;
+  $("caseSel").value = caseId;
+  await loadCase();
+}
+
+async function loadCase() {
+  if (!caseId) return;
+  state = await api(`/api/cases/${caseId}/graph`);
+  jobs = await api(`/api/cases/${caseId}/jobs`);
+  autoLayout(false);
+  renderAll();
+  status(`${state.nodes.length} nodes · ${jobs.length} jobs`);
+}
 
 (async () => {
-  renderEdgeFilters();
   tools = await api("/api/tools");
   await loadCases();
   const es = new EventSource("/api/events");
