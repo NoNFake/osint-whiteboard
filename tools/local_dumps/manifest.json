@@ -1,0 +1,7 @@
+{
+  "accepts": ["email", "username", "phone", "domain", "ip"],
+  "mode": "pure_osint",
+  "execution": "parallel",
+  "cache_ttl": 3600,
+  "timeout": 25
+}
