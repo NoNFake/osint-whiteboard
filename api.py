@@ -238,6 +238,37 @@ async def read_vault(sha256: str) -> PlainTextResponse:
     return PlainTextResponse(data.decode("utf-8", errors="replace"))
 
 
+@app.get("/api/cases/{case_id}/export")
+async def export_case(case_id: int, format: str = "md"):
+    graph = await db.get_graph(case_id)
+    restricted_ids = {n["id"] for n in graph["nodes"] if n.get("sensitivity") == "restricted"}
+    nodes = [n for n in graph["nodes"] if n["id"] not in restricted_ids]
+    edges = [e for e in graph["edges"] if e["source_id"] not in restricted_ids and e["target_id"] not in restricted_ids]
+    comments = [c for c in graph["comments"] if c["node_id"] not in restricted_ids]
+
+    if format == "json":
+        return {"case_id": case_id, "nodes": nodes, "edges": edges, "clusters": graph["clusters"], "comments": comments}
+
+    node_map = {n["id"]: n for n in nodes}
+    lines = [f"# Case #{case_id} OSINT Report", "", f"Nodes: {len(nodes)} | Edges: {len(edges)} (restricted stripped: {len(restricted_ids)})", "", "## Entities"]
+    for n in nodes:
+        conf = (n.get("confidence") or "medium").upper()
+        sha = n.get("sha256") or "-"
+        src = n.get("origin_source") or "-"
+        lines.append(f"- **[{n['type']}]** `{n.get('label') or n['value']}` — confidence: `{conf}`, source: `{src}`, sha256: `{sha}`")
+    lines.extend(["", "## Relations"])
+    for e in edges:
+        s = node_map.get(e["source_id"], {}).get("value", e["source_id"])
+        t = node_map.get(e["target_id"], {}).get("value", e["target_id"])
+        lines.append(f"- `{s}` —**{e['edge_type']}**→ `{t}` (`{(e.get('confidence') or 'medium').upper()}`)")
+    if comments:
+        lines.extend(["", "## Analyst Comments"])
+        for c in comments:
+            target = node_map.get(c["node_id"], {}).get("value", c["node_id"])
+            lines.append(f"- `{target}`: {c['text']}")
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/markdown; charset=utf-8")
+
+
 @app.post("/api/clip")
 async def clip_page(body: ClipIn) -> dict[str, Any]:
     raw = (body.html or body.text or body.url).encode("utf-8", errors="replace")
