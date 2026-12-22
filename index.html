@@ -147,6 +147,10 @@
       <strong style="letter-spacing:.03em">osint-board v2</strong>
       <button id="newCaseBtn">+ Case</button>
     </div>
+    <div id="newCaseRow" class="row" style="display:none">
+      <input id="newCaseInput" placeholder="Case name..." style="flex:1" />
+      <button id="newCaseCreate" class="primary">Add</button>
+    </div>
     <select id="caseSel" style="width:100%;margin-bottom:6px"></select>
     <input id="searchBox" placeholder="FTS search..." style="width:100%;margin-bottom:4px" />
 
@@ -335,49 +339,52 @@ function visibleToolJobs() {
 
 function autoLayout(force = false) {
   const toolJobs = visibleToolJobs();
-  const jobByChild = new Map();
-  state.nodes.forEach(n => {
-    if (n.created_by_job_id && toolJobs.some(j => j.id === n.created_by_job_id)) {
-      jobByChild.set(n.id, n.created_by_job_id);
-    }
-  });
-
-  const roots = state.nodes.filter(n => !jobByChild.has(n.id));
-  let curY = 40;
+  const jobIds = new Set(toolJobs.map(j => j.id));
+  const nodeById = new Map(state.nodes.map(n => [n.id, n]));
   const toSave = [];
+  const visitedNodes = new Set();
 
-  for (const r of roots) {
-    if (force || r.x == null || r.y == null) {
-      if (force || !r.pinned) {
-        r.x = 40; r.y = curY; r.pinned = 0;
-        toSave.push({ kind: "node", id: r.id, x: r.x, y: r.y, pinned: false });
+  function placeNode(node, x, y) {
+    if (visitedNodes.has(node.id)) return y + 72;
+    visitedNodes.add(node.id);
+    if (force || node.x == null || node.y == null) {
+      if (force || !node.pinned) {
+        node.x = x; node.y = y; node.pinned = 0;
+        toSave.push({ kind: "node", id: node.id, x: node.x, y: node.y, pinned: false });
       }
     }
-    const myJobs = toolJobs.filter(j => j.node_id === r.id);
-    if (!myJobs.length) { curY += 76; continue; }
+    const myJobs = toolJobs.filter(j => j.node_id === node.id);
+    if (!myJobs.length) return (node.y ?? y) + 72;
 
-    let jobY = r.y;
+    let jobY = node.y ?? y;
     for (const j of myJobs) {
       if (force || j.x == null || j.y == null) {
         if (force || !j.pinned) {
-          j.x = (r.x || 40) + 290; j.y = jobY; j.pinned = 0;
+          j.x = (node.x ?? x) + 300; j.y = jobY; j.pinned = 0;
           toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
         }
       }
-      const children = state.nodes.filter(n => n.created_by_job_id === j.id);
-      let childY = j.y;
+      const children = state.nodes.filter(n => n.created_by_job_id === j.id && n.id !== node.id);
+      let childY = j.y ?? jobY;
       for (const ch of children) {
-        if (force || ch.x == null || ch.y == null) {
-          if (force || !ch.pinned) {
-            ch.x = (j.x || 330) + 330; ch.y = childY; ch.pinned = 0;
-            toSave.push({ kind: "node", id: ch.id, x: ch.x, y: ch.y, pinned: false });
-          }
-        }
-        childY += 54;
+        childY = placeNode(ch, (j.x ?? x + 300) + 320, childY);
       }
-      jobY = Math.max(childY + 24, (j.y || jobY) + 170);
+      jobY = Math.max(childY + 20, (j.y ?? jobY) + 175);
     }
-    curY = Math.max(curY + 80, jobY + 30);
+    return Math.max((node.y ?? y) + 72, jobY);
+  }
+
+  const roots = state.nodes.filter(n => !n.created_by_job_id || !jobIds.has(n.created_by_job_id));
+  let curY = 40;
+  for (const r of roots) curY = placeNode(r, 40, curY);
+
+  // Safety pass: place any remaining unpositioned job right next to its parent node
+  for (const j of toolJobs) {
+    if (j.x == null || j.y == null) {
+      const p = nodeById.get(j.node_id);
+      j.x = (p?.x ?? 40) + 300; j.y = p?.y ?? curY; j.pinned = 0;
+      toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
+    }
   }
   if (toSave.length) api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: toSave }) });
 }
@@ -991,10 +998,24 @@ $("dorksBtn").onclick = () => {
   $("dorkGen").onclick = render; render();
 };
 $("exportBtn").onclick = () => window.open(`/api/cases/${caseId}/export?format=md`, "_blank");
-$("newCaseBtn").onclick = async () => {
-  const name = prompt("Case name:"); if (!name) return;
+$("newCaseBtn").onclick = () => {
+  const row = $("newCaseRow");
+  const show = row.style.display === "none";
+  row.style.display = show ? "flex" : "none";
+  if (show) { $("newCaseInput").value = ""; $("newCaseInput").focus(); }
+};
+async function submitNewCase() {
+  const name = $("newCaseInput").value.trim();
+  if (!name) return;
   const c = await api("/api/cases", { method: "POST", body: JSON.stringify({ name }) });
+  $("newCaseRow").style.display = "none";
+  $("newCaseInput").value = "";
   caseId = c.id; await loadCases();
+}
+$("newCaseCreate").onclick = submitNewCase;
+$("newCaseInput").onkeydown = (e) => {
+  if (e.key === "Enter") submitNewCase();
+  if (e.key === "Escape") $("newCaseRow").style.display = "none";
 };
 $("caseSel").onchange = async (e) => { caseId = Number(e.target.value); await loadCase(); };
 $("searchBox").oninput = async (e) => {
