@@ -1,0 +1,8 @@
+{
+  "accepts": ["ip", "domain"],
+  "mode": "byok",
+  "env_key": "CENSYS_API_TOKEN",
+  "execution": "parallel",
+  "cache_ttl": 86400,
+  "timeout": 25
+}

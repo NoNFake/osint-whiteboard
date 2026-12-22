@@ -1,0 +1,8 @@
+{
+  "accepts": ["email", "username", "domain"],
+  "mode": "byok",
+  "env_key": "LEAKS_API_KEY",
+  "execution": "serial",
+  "cache_ttl": 86400,
+  "timeout": 25
+}
