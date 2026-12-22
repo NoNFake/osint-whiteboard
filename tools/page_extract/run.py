@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["httpx>=0.27", "pillow>=10.0", "imagehash>=4.3"]
 # ///
-"""Passive HTML extractor for profile_url/url pivoting (og tags, rel=me, links, IOCs, avatar pHash)."""
+"""Passive profile extractor: GitHub/GitLab public APIs + HTML (og, JSON-LD, itemprop, mailto/tel, rel=me, IOCs, avatar pHash)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -21,13 +22,19 @@ import httpx
 import imagehash
 from PIL import Image
 
-# Reuse repo's deterministic IOC extractor
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from core.ioc import extract_iocs  # noqa: E402
 
-BOT_MARKERS = ("cf-challenge", "just a moment", "captcha", "verify you are human", "attention required! | cloudflare")
+# Strict interstitial phrases only (never bare "captcha", which appears in normal GitHub/web HTML)
+BOT_MARKERS = (
+    "<title>just a moment...</title>",
+    "attention required! | cloudflare",
+    "verify you are human",
+    "cf-challenge-running",
+    "checking your browser before accessing",
+)
 
 
 def now() -> str:
@@ -42,25 +49,70 @@ def save_vault(vault_dir: Path, data: bytes) -> tuple[str, str]:
     return digest, str(path)
 
 
+def archive_avatar(client: httpx.Client, vault_dir: Path, img_url: str, add) -> dict:
+    try:
+        ir = client.get(img_url, timeout=10)
+        if ir.status_code == 200 and ir.content:
+            img_sha, img_path = save_vault(vault_dir, ir.content)
+            info = {"avatar_url": img_url, "avatar_sha256": img_sha, "avatar_vault_path": img_path}
+            try:
+                ph = str(imagehash.phash(Image.open(io.BytesIO(ir.content))))
+                info["avatar_phash"] = ph
+                add("avatar_phash", ph)
+            except Exception as exc:
+                print(f"phash skip: {exc}", file=sys.stderr)
+            return info
+    except Exception as exc:
+        print(f"avatar skip: {exc}", file=sys.stderr)
+    return {}
+
+
 class PageParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.meta: dict[str, str] = {}
         self.rel_me: list[str] = []
         self.links: list[str] = []
+        self.mailto: list[str] = []
+        self.tel: list[str] = []
+        self.ld_json: list[str] = []
+        self.itemprops: dict[str, list[str]] = {}
         self.text_parts: list[str] = []
         self._skip = False
+        self._in_ld = False
+        self._cur_ld: list[str] = []
+        self._cur_prop: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "script" and a.get("type", "").lower() == "application/ld+json":
+            self._in_ld = True
+            self._cur_ld = []
+            return
         if tag in {"script", "style", "noscript"}:
             self._skip = True
-        elif tag == "meta":
+            return
+        if prop := a.get("itemprop", "").lower():
+            if prop in {"homelocation", "address", "location", "email", "telephone", "url", "sameas", "name", "worksloc"}:
+                if a.get("content"):
+                    self.itemprops.setdefault(prop, []).append(a["content"].strip())
+                elif a.get("href"):
+                    self.itemprops.setdefault(prop, []).append(a["href"].strip())
+                else:
+                    self._cur_prop = prop
+        if tag == "meta":
             key = (a.get("property") or a.get("name") or "").lower()
             if key in {"og:title", "og:description", "og:image", "description"} and a.get("content"):
                 self.meta.setdefault(key, a["content"].strip())
         elif tag in {"a", "link"} and a.get("href"):
             href = a["href"].strip()
+            low = href.lower()
+            if low.startswith("mailto:"):
+                self.mailto.append(href[7:].split("?", 1)[0].strip())
+                return
+            if low.startswith("tel:"):
+                self.tel.append(href[4:].strip())
+                return
             rels = set(a.get("rel", "").lower().split())
             if "me" in rels:
                 self.rel_me.append(href)
@@ -68,24 +120,146 @@ class PageParser(HTMLParser):
                 self.links.append(href)
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self._in_ld:
+            self._in_ld = False
+            self.ld_json.append("".join(self._cur_ld))
+            return
         if tag in {"script", "style", "noscript"}:
             self._skip = False
+        self._cur_prop = None
 
     def handle_data(self, data: str) -> None:
+        if self._in_ld:
+            self._cur_ld.append(data)
+            return
+        if self._cur_prop and data.strip():
+            self.itemprops.setdefault(self._cur_prop, []).append(data.strip())
         if not self._skip and data.strip():
             self.text_parts.append(data.strip())
 
 
-def emit(status: str, conf: str, evidence: dict, pivots: list | None = None) -> None:
+def emit(origin: str, status: str, conf: str, evidence: dict, pivots: list | None = None) -> None:
     print(json.dumps({
         "tool": "page_extract",
-        "origin_source": "page_extract_http",
+        "origin_source": origin,
         "status": status,
         "confidence": conf,
         "checked_at": now(),
         "evidence": evidence,
         "pivots": pivots or [],
     }, ensure_ascii=False))
+
+
+def make_pivot_adder():
+    pivots: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(ptype: str, val: str, edge_type: str = "MENTIONED_IN") -> None:
+        val = (val or "").strip()
+        if not val or (ptype, val.lower()) in seen:
+            return
+        seen.add((ptype, val.lower()))
+        pivots.append({"type": ptype, "value": val, "edge_type": edge_type, "auto_expand": False})
+
+    return pivots, add
+
+
+def extract_github_profile(client: httpx.Client, vault_dir: Path, username: str) -> bool:
+    r = client.get(f"https://api.github.com/users/{username}", headers={"Accept": "application/vnd.github+json"}, timeout=12)
+    if r.status_code == 404:
+        emit("github_profile_api", "not_found", "high", {"url": str(r.url), "http_status": 404})
+        return True
+    if r.status_code != 200:
+        return False  # fallback to HTML
+    digest, vpath = save_vault(vault_dir, r.content)
+    u = r.json()
+    pivots, add = make_pivot_adder()
+
+    if u.get("name"):
+        add("display_name", u["name"], "REGISTERED_WITH")
+    if u.get("location"):
+        add("location", u["location"], "MENTIONED_IN")
+    if u.get("company"):
+        add("company", u["company"].lstrip("@"), "MEMBER_OF")
+    if u.get("email"):
+        add("email", u["email"], "REGISTERED_WITH")
+    if u.get("blog"):
+        blog = u["blog"] if "://" in u["blog"] else f"https://{u['blog']}"
+        add("url", blog, "REGISTERED_WITH")
+    if u.get("twitter_username"):
+        add("profile_url", f"https://x.com/{u['twitter_username']}", "REGISTERED_WITH")
+    if u.get("bio"):
+        for item in extract_iocs(u["bio"]):
+            add(item["type"], item["raw"], "MENTIONED_IN")
+
+    # Social accounts endpoint (public)
+    sr = client.get(f"https://api.github.com/users/{username}/social_accounts", headers={"Accept": "application/vnd.github+json"}, timeout=10)
+    if sr.status_code == 200:
+        for acc in sr.json():
+            if acc.get("url"):
+                add("profile_url", acc["url"], "REGISTERED_WITH")
+
+    avatar_info = archive_avatar(client, vault_dir, u["avatar_url"], add) if u.get("avatar_url") else {}
+    emit("github_profile_api", "found" if pivots else "unknown", "high", {
+        "url": u.get("html_url", f"https://github.com/{username}"),
+        "http_status": 200,
+        "bio": u.get("bio"),
+        "location": u.get("location"),
+        "company": u.get("company"),
+        "blog": u.get("blog"),
+        "email": u.get("email"),
+        "vault_path": vpath,
+        "sha256": digest,
+        "valid_from": now(),
+        "valid_to": None,
+        **avatar_info,
+    }, pivots[:50])
+    return True
+
+
+def extract_gitlab_profile(client: httpx.Client, vault_dir: Path, username: str) -> bool:
+    r = client.get(f"https://gitlab.com/api/v4/users?username={username}", timeout=12)
+    if r.status_code != 200:
+        return False
+    users = r.json()
+    if not users:
+        emit("gitlab_profile_api", "not_found", "high", {"url": str(r.url), "http_status": 200})
+        return True
+    u = users[0]
+    digest, vpath = save_vault(vault_dir, r.content)
+    pivots, add = make_pivot_adder()
+    if u.get("name"):
+        add("display_name", u["name"], "REGISTERED_WITH")
+    if u.get("location"):
+        add("location", u["location"], "MENTIONED_IN")
+    if u.get("organization"):
+        add("company", u["organization"], "MEMBER_OF")
+    if u.get("website_url"):
+        url = u["website_url"] if "://" in u["website_url"] else f"https://{u['website_url']}"
+        add("url", url, "REGISTERED_WITH")
+    if u.get("twitter"):
+        add("profile_url", f"https://x.com/{u['twitter'].lstrip('@')}", "REGISTERED_WITH")
+    if u.get("linkedin"):
+        li = u["linkedin"] if "://" in u["linkedin"] else f"https://linkedin.com/in/{li}"
+        add("profile_url", li, "REGISTERED_WITH")
+    if u.get("bio"):
+        for item in extract_iocs(u["bio"]):
+            add(item["type"], item["raw"], "MENTIONED_IN")
+    avatar_info = archive_avatar(client, vault_dir, u["avatar_url"], add) if u.get("avatar_url") else {}
+    emit("gitlab_profile_api", "found" if pivots else "unknown", "high", {
+        "url": u.get("web_url", f"https://gitlab.com/{username}"),
+        "http_status": 200,
+        "bio": u.get("bio"),
+        "location": u.get("location"),
+        "organization": u.get("organization"),
+        "website_url": u.get("website_url"),
+        "vault_path": vpath,
+        "sha256": digest,
+        "valid_from": now(),
+        "valid_to": None,
+        **avatar_info,
+    }, pivots[:50])
+    return True
 
 
 def main() -> None:
@@ -99,48 +273,90 @@ def main() -> None:
         url = "https://" + url
     proxy = os.getenv("OSINT_PROXY") or None
     vault_dir = Path(args.vault_dir)
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    path_parts = [p for p in parsed.path.split("/") if p]
 
     try:
         with httpx.Client(proxy=proxy, follow_redirects=True, timeout=15, headers={"User-Agent": "Mozilla/5.0"}) as client:
+            # Fast structured API extractors for GitHub and GitLab profiles
+            if host == "github.com" and len(path_parts) == 1:
+                if extract_github_profile(client, vault_dir, path_parts[0]):
+                    return
+            if host == "gitlab.com" and len(path_parts) == 1:
+                if extract_gitlab_profile(client, vault_dir, path_parts[0]):
+                    return
+
             resp = client.get(url)
             if resp.status_code in {403, 429} or resp.status_code >= 500:
-                emit("unknown", "low", {"url": str(resp.url), "http_status": resp.status_code})
+                emit("page_extract_http", "unknown", "low", {"url": str(resp.url), "http_status": resp.status_code})
                 return
             if resp.status_code == 404:
-                emit("not_found", "medium", {"url": str(resp.url), "http_status": 404})
+                emit("page_extract_http", "not_found", "medium", {"url": str(resp.url), "http_status": 404})
                 return
+
             raw = resp.content
             html = resp.text
             final_url = str(resp.url)
             base_host = urlparse(final_url).hostname or ""
-
             digest, vpath = save_vault(vault_dir, raw)
             low_html = html.lower()
             parser = PageParser()
             parser.feed(html)
             body_text = " ".join(parser.text_parts)
 
-            if any(m in low_html for m in BOT_MARKERS) or (len(body_text.strip()) < 40 and not parser.meta):
-                emit("unknown", "low", {"url": final_url, "http_status": resp.status_code, "vault_path": vpath, "sha256": digest, "reason": "challenge_or_spa"})
+            is_challenge = any(m in low_html for m in BOT_MARKERS) or (len(body_text.strip()) < 40 and not parser.meta and not parser.ld_json)
+            if is_challenge:
+                emit("page_extract_http", "unknown", "low", {"url": final_url, "http_status": resp.status_code, "vault_path": vpath, "sha256": digest, "reason": "challenge_or_spa"})
                 return
 
-            pivots: list[dict] = []
-            seen: set[tuple[str, str]] = set()
-
-            def add(ptype: str, val: str) -> None:
-                val = val.strip()
-                if not val or (ptype, val) in seen:
-                    return
-                seen.add((ptype, val))
-                pivots.append({"type": ptype, "value": val, "edge_type": "MENTIONED_IN", "auto_expand": False})
-
+            pivots, add = make_pivot_adder()
             if title := parser.meta.get("og:title"):
                 add("display_name", title)
+            for e in parser.mailto:
+                add("email", e, "REGISTERED_WITH")
+            for p in parser.tel:
+                add("phone", p, "REGISTERED_WITH")
+            for prop, vals in parser.itemprops.items():
+                for v in vals:
+                    if prop in {"homelocation", "address", "location", "worksloc"}:
+                        add("location", v)
+                    elif prop == "email":
+                        add("email", v, "REGISTERED_WITH")
+                    elif prop == "telephone":
+                        add("phone", v, "REGISTERED_WITH")
+                    elif prop in {"url", "sameas"} and v.startswith("http"):
+                        add("profile_url", v)
+
+            # Parse schema.org JSON-LD (Person / ProfilePage)
+            for blob in parser.ld_json:
+                try:
+                    data = json.loads(blob)
+                    objs = data if isinstance(data, list) else [data]
+                    for obj in objs:
+                        if not isinstance(obj, dict):
+                            continue
+                        if obj.get("name"):
+                            add("display_name", str(obj["name"]))
+                        if obj.get("email"):
+                            add("email", str(obj["email"]).removeprefix("mailto:"), "REGISTERED_WITH")
+                        if obj.get("telephone"):
+                            add("phone", str(obj["telephone"]), "REGISTERED_WITH")
+                        if addr := obj.get("address") or obj.get("homeLocation"):
+                            loc = addr if isinstance(addr, str) else addr.get("name") or addr.get("addressLocality") or addr.get("addressCountry")
+                            if loc:
+                                add("location", str(loc))
+                        same_as = obj.get("sameAs") or []
+                        for s in ([same_as] if isinstance(same_as, str) else same_as):
+                            if isinstance(s, str) and s.startswith("http"):
+                                add("profile_url", s, "REGISTERED_WITH")
+                except Exception:
+                    pass
 
             for href in parser.rel_me:
                 full = urljoin(final_url, href)
                 if full.startswith(("http://", "https://")):
-                    add("profile_url", full)
+                    add("profile_url", full, "REGISTERED_WITH")
 
             ext_count = 0
             for href in parser.links:
@@ -152,31 +368,13 @@ def main() -> None:
                     add("url", full)
                     ext_count += 1
 
-            # Deterministic IOCs from og:description + page text (skip generic domain spam)
             ioc_src = f"{parser.meta.get('og:description', '')}\n{parser.meta.get('description', '')}\n{body_text[:20000]}"
             for item in extract_iocs(ioc_src):
                 if item["type"] != "domain":
                     add(item["type"], item["raw"])
 
-            # Local avatar archive + pHash (never hotlink external images in UI)
-            avatar_info: dict = {}
-            if og_img := parser.meta.get("og:image"):
-                img_url = urljoin(final_url, og_img)
-                try:
-                    ir = client.get(img_url, timeout=10)
-                    if ir.status_code == 200 and ir.content:
-                        img_sha, img_path = save_vault(vault_dir, ir.content)
-                        avatar_info = {"avatar_url": img_url, "avatar_sha256": img_sha, "avatar_vault_path": img_path}
-                        try:
-                            ph = str(imagehash.phash(Image.open(io.BytesIO(ir.content))))
-                            avatar_info["avatar_phash"] = ph
-                            add("avatar_phash", ph)
-                        except Exception as exc:
-                            print(f"phash skip: {exc}", file=sys.stderr)
-                except Exception as exc:
-                    print(f"og:image skip: {exc}", file=sys.stderr)
-
-            emit("found" if pivots else "unknown", "medium" if pivots else "low", {
+            avatar_info = archive_avatar(client, vault_dir, urljoin(final_url, parser.meta["og:image"]), add) if parser.meta.get("og:image") else {}
+            emit("page_extract_http", "found" if pivots else "unknown", "medium" if pivots else "low", {
                 "url": final_url,
                 "http_status": resp.status_code,
                 "og_title": parser.meta.get("og:title"),
@@ -189,7 +387,7 @@ def main() -> None:
             }, pivots[:50])
     except Exception as exc:
         print(f"page_extract error: {exc}", file=sys.stderr)
-        emit("unknown", "low", {"url": url, "error": str(exc)})
+        emit("page_extract_http", "unknown", "low", {"url": url, "error": str(exc)})
 
 
 if __name__ == "__main__":
