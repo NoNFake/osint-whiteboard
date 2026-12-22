@@ -44,6 +44,7 @@
     <button id="timelineBtn">Timeline</button>
     <button id="unknownBtn">Unknown</button>
     <button id="dorksBtn">Dorks</button>
+    <button id="exportBtn">Export</button>
     <span id="status" class="muted" style="margin-left:auto">ready</span>
   </div>
 
@@ -447,6 +448,10 @@ $("dorksBtn").onclick = () => {
   };
   $("dorkGen").onclick = render;
   render();
+};
+
+$("exportBtn").onclick = () => {
+  window.open(`/api/cases/${caseId}/export?format=md`, "_blank");
 };
 
 (async () => {
