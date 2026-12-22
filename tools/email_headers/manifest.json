@@ -1,0 +1,7 @@
+{
+  "accepts": ["eml_path", "file_path"],
+  "mode": "pure_osint",
+  "execution": "parallel",
+  "cache_ttl": 604800,
+  "timeout": 15
+}
