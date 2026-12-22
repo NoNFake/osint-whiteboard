@@ -1,5 +1,5 @@
 {
-  "accepts": ["domain", "url"],
+  "accepts": ["domain", "url", "profile_url"],
   "mode": "pure_osint",
   "execution": "parallel",
   "cache_ttl": 86400,
