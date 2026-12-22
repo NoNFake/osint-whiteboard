@@ -129,6 +129,19 @@
     #modal { position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; align-items:center; justify-content:center; z-index:60; }
     #modal .box { width:540px; max-height:82vh; overflow:auto; background:#18181b; border:1px solid var(--line2); border-radius:6px; padding:16px; }
     .item { border:1px solid var(--line); border-radius:4px; padding:5px 7px; margin-bottom:5px; background:#111113; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .case-item { padding:5px 8px; border:1px solid transparent; border-radius:5px; cursor:pointer; margin-bottom:3px; color:#d4d4d8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .case-item:hover { background:#202024; }
+    .case-item.active { background:#27272a; border-color:var(--accent); color:#fafafa; }
+    #caseList { max-height:130px; overflow:auto; margin-bottom:8px; }
+    #searchResults { max-height:160px; overflow:auto; margin-bottom:4px; }
+    .search-hit { padding:4px 7px; border:1px solid var(--line); border-radius:4px; margin-bottom:3px; cursor:pointer; background:#0f0f12; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
+    .search-hit:hover { border-color:var(--accent); background:#1f1f24; }
+    #minimap {
+      position:fixed; right:12px; bottom:12px; width:190px; height:124px; z-index:24;
+      background:rgba(24,24,27,.94); border:1px solid var(--line); border-radius:8px;
+      overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.45); cursor:crosshair;
+    }
+    #minimap svg { width:100%; height:100%; display:block; }
     pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0b0d; border:1px solid var(--line); padding:8px; font-size:11px; }
   </style>
 </head>
@@ -151,8 +164,9 @@
       <input id="newCaseInput" placeholder="Case name..." style="flex:1" />
       <button id="newCaseCreate" class="primary">Add</button>
     </div>
-    <select id="caseSel" style="width:100%;margin-bottom:6px"></select>
-    <input id="searchBox" placeholder="FTS search..." style="width:100%;margin-bottom:4px" />
+    <div id="caseList"></div>
+    <input id="searchBox" placeholder="Search & zoom to node..." style="width:100%;margin-bottom:4px" />
+    <div id="searchResults"></div>
 
     <h4>Edge Filters</h4>
     <div id="edgeFilters"></div>
@@ -175,6 +189,8 @@
     <button id="dorksBtn" title="Google Dorks">DRK</button>
     <button id="exportBtn" title="Export MD">EXP</button>
   </div>
+
+  <div id="minimap" title="Click or drag to navigate"><svg id="minimapSvg"></svg></div>
 
   <div id="pencilPalette">
     <button class="swatch active" data-col="#ef4444" style="background:#ef4444"></button>
@@ -292,6 +308,65 @@ function applyTransform() {
   }
   viewport.style.backgroundPosition = `${vx}px ${vy}px`;
   viewport.style.backgroundSize = `${24 * vz}px ${24 * vz}px`;
+  renderMinimap();
+}
+
+let minimapBounds = { minX: 0, minY: 0, scale: 1, padX: 0, padY: 0 };
+function renderMinimap() {
+  const svg = $("minimapSvg");
+  if (!svg) return;
+  const mw = 190, mh = 124;
+  const items = [
+    ...state.nodes.map(n => ({ x: n.x || 0, y: n.y || 0, w: 200, h: 48, col: selected.has(`node:${n.id}`) ? "#6366f1" : "#52525b" })),
+    ...visibleToolJobs().map(j => ({ x: j.x || 0, y: j.y || 0, w: 260, h: 110, col: "#3f3f46" })),
+  ];
+  if (!items.length) { svg.innerHTML = ""; return; }
+  const minX = Math.min(...items.map(i => i.x)) - 60;
+  const minY = Math.min(...items.map(i => i.y)) - 60;
+  const maxX = Math.max(...items.map(i => i.x + i.w)) + 60;
+  const maxY = Math.max(...items.map(i => i.y + i.h)) + 60;
+  const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+  const scale = Math.min((mw - 8) / bw, (mh - 8) / bh);
+  const padX = (mw - bw * scale) / 2, padY = (mh - bh * scale) / 2;
+  minimapBounds = { minX, minY, scale, padX, padY };
+
+  const rects = items.map(i =>
+    `<rect x="${padX + (i.x - minX) * scale}" y="${padY + (i.y - minY) * scale}" width="${Math.max(3, i.w * scale)}" height="${Math.max(2, i.h * scale)}" rx="1" fill="${i.col}"/>`
+  ).join("");
+  const vwx = (-vx) / vz, vwy = (-vy) / vz, vww = window.innerWidth / vz, vwh = window.innerHeight / vz;
+  const vpRect = `<rect x="${padX + (vwx - minX) * scale}" y="${padY + (vwy - minY) * scale}" width="${vww * scale}" height="${vwh * scale}" fill="rgba(99,102,241,0.12)" stroke="#6366f1" stroke-width="1"/>`;
+  svg.innerHTML = rects + vpRect;
+}
+
+function panFromMinimap(ev) {
+  const r = $("minimap").getBoundingClientRect();
+  const { minX, minY, scale, padX, padY } = minimapBounds;
+  const wx = (ev.clientX - r.left - padX) / scale + minX;
+  const wy = (ev.clientY - r.top - padY) / scale + minY;
+  vx = window.innerWidth / 2 - wx * vz;
+  vy = window.innerHeight / 2 - wy * vz;
+  applyTransform();
+}
+$("minimap").onpointerdown = (e) => {
+  e.stopPropagation();
+  panFromMinimap(e);
+  const move = (ev) => panFromMinimap(ev);
+  const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+};
+
+function focusNode(nodeId) {
+  const n = state.nodes.find(x => x.id === nodeId);
+  if (!n) return;
+  vz = 1.1;
+  vx = window.innerWidth / 2 - ((n.x || 0) + 100) * vz;
+  vy = window.innerHeight / 2 - ((n.y || 0) + 24) * vz;
+  selected.clear();
+  selected.add(`node:${n.id}`);
+  updateSelectionUI();
+  applyTransform();
+  status(`focused: ${n.label || n.value}`);
 }
 
 function updateSelectionUI() {
@@ -1017,15 +1092,24 @@ $("newCaseInput").onkeydown = (e) => {
   if (e.key === "Enter") submitNewCase();
   if (e.key === "Escape") $("newCaseRow").style.display = "none";
 };
-$("caseSel").onchange = async (e) => { caseId = Number(e.target.value); await loadCase(); };
-$("searchBox").oninput = async (e) => {
-  const q = e.target.value.trim();
-  if (!q) { searchFilter = null; renderAll(); return; }
-  try {
-    const res = await api(`/api/cases/${caseId}/search?q=${encodeURIComponent(q)}`);
-    searchFilter = new Set(res.map(n => n.id));
-    renderAll();
-  } catch {}
+let searchMatches = [];
+$("searchBox").oninput = (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  if (!q) { searchMatches = []; $("searchResults").innerHTML = ""; return; }
+  searchMatches = state.nodes.filter(n =>
+    (n.value || "").toLowerCase().includes(q) ||
+    (n.label || "").toLowerCase().includes(q) ||
+    (n.type || "").toLowerCase().includes(q)
+  ).slice(0, 12);
+  $("searchResults").innerHTML = searchMatches.length
+    ? searchMatches.map(n => `<div class="search-hit" data-fid="${n.id}"><span class="muted">[${n.type}]</span> ${n.label || n.value}</div>`).join("")
+    : `<div class="muted" style="padding:2px 4px">no matches</div>`;
+  $("searchResults").querySelectorAll(".search-hit").forEach(el => {
+    el.onclick = () => focusNode(Number(el.dataset.fid));
+  });
+};
+$("searchBox").onkeydown = (e) => {
+  if (e.key === "Enter" && searchMatches.length) focusNode(searchMatches[0].id);
 };
 
 document.addEventListener("keydown", async (e) => {
@@ -1053,9 +1137,17 @@ document.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = 
 async function loadCases() {
   const cases = await api("/api/cases");
   if (!cases.length) cases.push(await api("/api/cases", { method: "POST", body: JSON.stringify({ name: "Default" }) }));
-  $("caseSel").innerHTML = cases.map(c => `<option value="${c.id}">${c.name} (#${c.id})</option>`).join("");
   if (!caseId) caseId = cases[0].id;
-  $("caseSel").value = caseId;
+  $("caseList").innerHTML = cases.map(c =>
+    `<div class="case-item ${c.id === caseId ? "active" : ""}" data-cid="${c.id}">#${c.id} ${c.name}</div>`
+  ).join("");
+  $("caseList").querySelectorAll(".case-item").forEach(el => {
+    el.onclick = async () => {
+      caseId = Number(el.dataset.cid);
+      $("caseList").querySelectorAll(".case-item").forEach(x => x.classList.toggle("active", Number(x.dataset.cid) === caseId));
+      await loadCase();
+    };
+  });
   await loadCase();
 }
 
