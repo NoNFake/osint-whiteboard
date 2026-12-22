@@ -1,0 +1,8 @@
+{
+  "accepts": ["username", "telegram_username"],
+  "mode": "byok",
+  "env_key": "TGSTAT_TOKEN",
+  "execution": "serial",
+  "cache_ttl": 86400,
+  "timeout": 25
+}

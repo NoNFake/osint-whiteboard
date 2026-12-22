@@ -1,0 +1,8 @@
+{
+  "accepts": ["ip", "domain", "favicon_hash"],
+  "mode": "byok",
+  "env_key": "SHODAN_API_KEY",
+  "execution": "parallel",
+  "cache_ttl": 86400,
+  "timeout": 25
+}
