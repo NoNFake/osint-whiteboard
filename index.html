@@ -79,6 +79,11 @@
   <div id="ctx">
     <button class="act" data-sub="subCheck">Check</button>
     <div class="sub" id="subCheck"></div>
+    <div id="urlQuick" style="display:none;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:2px 0;margin:2px 0">
+      <button class="act" id="actOpenUrl">Open URL</button>
+      <button class="act" id="actExtractDomain">Extract domain</button>
+      <button class="act" id="actCopyUrl">Copy URL</button>
+    </div>
     <button class="act" id="actEdit">Edit text</button>
     <button class="act" id="actComment">Comment on the canvas</button>
     <button class="act" id="actSource">Data source</button>
@@ -267,6 +272,7 @@ function openCtx(nodeId, x, y) {
     };
   });
   const ctx = $("ctx");
+  $("urlQuick").style.display = (ctxNode.type === "profile_url" || ctxNode.type === "url") ? "block" : "none";
   ctx.style.left = Math.min(x, window.innerWidth - 250) + "px";
   ctx.style.top = Math.min(y, window.innerHeight - 300) + "px";
   ctx.style.display = "block";
@@ -289,6 +295,30 @@ renderer.on("clickStage", () => { $("ctx").style.display = "none"; });
 document.querySelectorAll("#ctx button[data-sub]").forEach(b => {
   b.onclick = () => $(b.dataset.sub).classList.toggle("open");
 });
+function safeUrl(v) {
+  const s = String(v || "").trim();
+  return /^https?:\/\//i.test(s) ? s : `https://${s}`;
+}
+$("actOpenUrl").onclick = () => {
+  window.open(safeUrl(ctxNode.value), "_blank", "noopener,noreferrer");
+  $("ctx").style.display = "none";
+};
+$("actCopyUrl").onclick = async () => {
+  await navigator.clipboard.writeText(safeUrl(ctxNode.value));
+  $("ctx").style.display = "none";
+  status("url copied");
+};
+$("actExtractDomain").onclick = async () => {
+  try {
+    const host = new URL(safeUrl(ctxNode.value)).hostname.replace(/^www\./, "");
+    const d = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "domain", value: host }) });
+    await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: ctxNode.id, target_id: d.id, edge_type: "MENTIONED_IN" }) });
+    $("ctx").style.display = "none";
+    await loadCase();
+  } catch (err) {
+    status("invalid url");
+  }
+};
 $("actEdit").onclick = async () => {
   const label = prompt("Edit text:", ctxNode.label || ctxNode.value);
   if (label === null) return;
