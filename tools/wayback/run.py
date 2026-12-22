@@ -37,8 +37,8 @@ def main() -> None:
     args = ap.parse_args()
 
     target = args.value.strip()
-    q = urllib.parse.quote(target)
-    url = f"https://web.archive.org/cdx/search/cdx?url={q}&output=json&limit=10&fl=timestamp,original,statuscode"
+    q = urllib.parse.quote(target, safe="")
+    url = f"https://web.archive.org/cdx/search/cdx?url={q}&output=json&collapse=digest&limit=20&fl=timestamp,original,statuscode"
     proxy = os.getenv("OSINT_PROXY")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy})) if proxy else urllib.request.build_opener()
     req = urllib.request.Request(url, headers={"User-Agent": "osint-whiteboard/0.1"})
@@ -86,7 +86,7 @@ def main() -> None:
         "confidence": "high" if pivots else "medium",
         "checked_at": now(),
         "evidence": {"url": url, "vault_path": vpath, "sha256": digest, "valid_from": now(), "valid_to": None},
-        "pivots": pivots[:10],
+        "pivots": pivots[:20],
     }, ensure_ascii=False))
 
 

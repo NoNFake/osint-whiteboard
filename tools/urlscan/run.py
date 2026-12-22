@@ -36,8 +36,14 @@ def main() -> None:
     ap.add_argument("--vault-dir", default="vault")
     args = ap.parse_args()
 
-    domain = args.value.strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
-    q = urllib.parse.quote(f"domain:{domain}")
+    raw_val = args.value.strip()
+    if "/" in raw_val.removeprefix("https://").removeprefix("http://"):
+        # Passive exact-URL lookup (no active submission)
+        query = f'page.url:"{raw_val}"'
+    else:
+        domain = raw_val.lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
+        query = f"domain:{domain}"
+    q = urllib.parse.quote(query)
     url = f"https://urlscan.io/api/v1/search/?q={q}&size=10"
     proxy = os.getenv("OSINT_PROXY")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy})) if proxy else urllib.request.build_opener()
