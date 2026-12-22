@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>osint-whiteboard</title>
+  <script src="https://unpkg.com/graphology@0.25.4/dist/graphology.umd.min.js"></script>
+  <script src="https://unpkg.com/sigma@2.4.0/build/sigma.min.js"></script>
+  <style>
+    :root { --bg:#0F0F10; --panel:#18181B; --line:#27272A; --text:#E4E4E7; --muted:#71717A; --accent:#52525B; --hi:#A1A1AA; }
+    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    html, body { margin:0; height:100%; background:var(--bg); color:var(--text); overflow:hidden; font-size:12px; }
+    #topbar { position:fixed; top:0; left:0; right:0; height:42px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; padding:0 12px; z-index:20; }
+    #canvas { position:fixed; top:42px; left:0; right:280px; bottom:0; background:var(--bg); }
+    #sidebar { position:fixed; top:42px; right:0; width:280px; bottom:0; background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:10px; z-index:15; }
+    input, select, textarea, button { background:var(--bg); color:var(--text); border:1px solid var(--line); padding:4px 7px; font-size:12px; outline:none; }
+    input:focus, select:focus, textarea:focus { border-color:var(--hi); }
+    button { cursor:pointer; }
+    button:hover { border-color:var(--hi); }
+    button.primary { border-color:#A1A1AA; color:#FAFAFA; }
+    h4 { margin:12px 0 6px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+    .row { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+    .muted { color:var(--muted); font-size:11px; }
+    .item { border:1px solid var(--line); padding:6px; margin-bottom:6px; background:var(--bg); }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+    #ctx { position:fixed; display:none; width:240px; background:var(--panel); border:1px solid var(--line); z-index:50; padding:4px; }
+    #ctx .act { display:block; width:100%; text-align:left; border:0; background:transparent; padding:6px 8px; }
+    #ctx .act:hover { background:var(--line); }
+    #ctx .sub { padding:6px 8px; border-top:1px solid var(--line); display:none; }
+    #ctx .sub.open { display:block; }
+    #modal { position:fixed; inset:0; background:rgba(0,0,0,.65); display:none; align-items:center; justify-content:center; z-index:60; }
+    #modal .box { width:520px; max-height:80vh; overflow:auto; background:var(--panel); border:1px solid var(--line); padding:14px; }
+    pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:var(--bg); border:1px solid var(--line); padding:8px; font-size:11px; }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <strong style="letter-spacing:.04em">osint-whiteboard</strong>
+    <select id="caseSel"></select>
+    <button id="newCaseBtn">+ Case</button>
+    <input id="searchBox" placeholder="FTS search..." style="width:140px" />
+    <button id="bulkBtn">Bulk IOC</button>
+    <button id="mergeBtn">Merge SAME_AS</button>
+    <span id="status" class="muted" style="margin-left:auto">ready</span>
+  </div>
+
+  <div id="canvas"></div>
+
+  <aside id="sidebar">
+    <h4>Add Node</h4>
+    <div class="row">
+      <select id="nodeType">
+        <option>username</option><option>email</option><option>domain</option>
+        <option>phone</option><option>ip</option><option>url</option>
+        <option>btc</option><option>eth</option><option>trc20</option><option>ton</option>
+      </select>
+      <input id="nodeVal" placeholder="value" style="flex:1" />
+      <button id="addNodeBtn" class="primary">Add</button>
+    </div>
+
+    <h4>Edge Filters</h4>
+    <div id="edgeFilters"></div>
+
+    <h4>Clusters</h4>
+    <div id="clusterList" class="muted">none</div>
+
+    <h4>Jobs</h4>
+    <div id="jobList" class="muted">none</div>
+
+    <h4>Edges (Split)</h4>
+    <div id="edgeList" class="muted">none</div>
+  </aside>
+
+  <div id="ctx">
+    <button class="act" data-sub="subCheck">Check</button>
+    <div class="sub" id="subCheck"></div>
+    <button class="act" id="actEdit">Edit text</button>
+    <button class="act" id="actComment">Comment on the canvas</button>
+    <button class="act" id="actSource">Data source</button>
+    <button class="act" data-sub="subConf">Confidence level ▸</button>
+    <div class="sub" id="subConf">
+      <button class="act" data-conf="high">High</button>
+      <button class="act" data-conf="medium">Medium</button>
+      <button class="act" data-conf="low">Low</button>
+    </div>
+    <button class="act" data-sub="subMakeCluster">Make a cluster ▸</button>
+    <div class="sub" id="subMakeCluster">
+      <input id="clName" placeholder="Cluster name" style="width:100%;margin-bottom:6px" />
+      <div class="row">
+        <input id="clColor" type="color" value="#A1A1AA" style="width:36px;padding:1px" />
+        <button id="clCreateBtn" class="primary" style="flex:1">Create a cluster</button>
+      </div>
+    </div>
+    <button class="act" data-sub="subAddCluster">Add to cluster ▸</button>
+    <div class="sub" id="subAddCluster"></div>
+  </div>
+
+  <div id="modal">
+    <div class="box" id="modalBox"></div>
+  </div>
+
+<script>
+const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS"];
+const activeEdges = new Set(EDGE_TYPES);
+let caseId = null, tools = [], state = { nodes:[], edges:[], clusters:[], comments:[] }, jobs = [], ctxNode = null, mergeSource = null;
+
+const graph = new graphology.Graph({ multi: false, type: "directed" });
+const renderer = new Sigma(graph, document.getElementById("canvas"), {
+  labelColor: { color: "#E4E4E7" },
+  defaultEdgeColor: "#3F3F46",
+  defaultEdgeType: "arrow",
+  renderLabels: true,
+  labelSize: 11,
+});
+
+const $ = (id) => document.getElementById(id);
+const status = (msg) => { $("status").textContent = msg; };
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+function renderEdgeFilters() {
+  $("edgeFilters").innerHTML = EDGE_TYPES.map(t =>
+    `<label style="display:block;margin-bottom:3px"><input type="checkbox" data-et="${t}" ${activeEdges.has(t)?"checked":""}> ${t}</label>`
+  ).join("");
+  $("edgeFilters").querySelectorAll("input").forEach(el => {
+    el.onchange = () => { el.checked ? activeEdges.add(el.dataset.et) : activeEdges.delete(el.dataset.et); drawGraph(); };
+  });
+}
+
+function clusterColor(id) {
+  const c = state.clusters.find(x => x.id === id);
+  return c ? c.color : "#71717A";
+}
+
+function drawGraph(searchIds = null) {
+  graph.clear();
+  const n = state.nodes.length || 1;
+  state.nodes.forEach((node, idx) => {
+    if (searchIds && !searchIds.has(node.id)) return;
+    const angle = (2 * Math.PI * idx) / n;
+    const r = Math.min(200, 40 + n * 4);
+    const label = (node.label || node.value) + (node.confidence === "high" ? " [H]" : node.confidence === "low" ? " [L]" : "");
+    graph.addNode(String(node.id), {
+      x: Math.cos(angle) * r,
+      y: Math.sin(angle) * r,
+      size: node.confidence === "high" ? 8 : 6,
+      label,
+      color: node.cluster_id ? clusterColor(node.cluster_id) : "#A1A1AA",
+    });
+  });
+  state.edges.forEach(e => {
+    if (!activeEdges.has(e.edge_type)) return;
+    const s = String(e.source_id), t = String(e.target_id);
+    if (graph.hasNode(s) && graph.hasNode(t) && !graph.hasEdge(s, t)) {
+      graph.addEdge(s, t, { label: e.edge_type, color: e.edge_type === "SAME_AS" ? "#E4E4E7" : "#3F3F46", size: 1 });
+    }
+  });
+  renderer.refresh();
+  renderSideLists();
+}
+
+function renderSideLists() {
+  $("clusterList").innerHTML = state.clusters.length
+    ? state.clusters.map(c => {
+        const cnt = state.nodes.filter(n => n.cluster_id === c.id).length;
+        return `<div class="item"><span class="dot" style="background:${c.color}"></span>${c.name} <span class="muted">${cnt}</span></div>`;
+      }).join("")
+    : "none";
+
+  $("jobList").innerHTML = jobs.length
+    ? jobs.slice(0, 12).map(j =>
+        `<div class="item"><div>#${j.id} ${j.tool} <span class="muted">${j.status}/${j.result_status||"-"}</span></div>
+         ${j.status === "done" ? `<button data-rb="${j.id}">Rollback</button>` : ""}</div>`
+      ).join("")
+    : "none";
+  $("jobList").querySelectorAll("button[data-rb]").forEach(btn => {
+    btn.onclick = async () => {
+      await api(`/api/jobs/${btn.dataset.rb}/rollback`, { method: "POST" });
+      await loadCase();
+    };
+  });
+
+  $("edgeList").innerHTML = state.edges.length
+    ? state.edges.slice(0, 20).map(e =>
+        `<div class="item">${e.source_id} → ${e.target_id} <span class="muted">${e.edge_type}</span> <button data-del="${e.id}">×</button></div>`
+      ).join("")
+    : "none";
+  $("edgeList").querySelectorAll("button[data-del]").forEach(btn => {
+    btn.onclick = async () => {
+      await api(`/api/edges/${btn.dataset.del}`, { method: "DELETE" });
+      await loadCase();
+    };
+  });
+}
+
+async function loadCases() {
+  const cases = await api("/api/cases");
+  if (!cases.length) {
+    const c = await api("/api/cases", { method: "POST", body: JSON.stringify({ name: "Default" }) });
+    cases.push(c);
+  }
+  $("caseSel").innerHTML = cases.map(c => `<option value="${c.id}">${c.name} (#${c.id})</option>`).join("");
+  if (!caseId) caseId = cases[0].id;
+  $("caseSel").value = caseId;
+  await loadCase();
+}
+
+async function loadCase() {
+  if (!caseId) return;
+  state = await api(`/api/cases/${caseId}/graph`);
+  jobs = await api(`/api/cases/${caseId}/jobs`);
+  drawGraph();
+  status(`${state.nodes.length} nodes · ${state.edges.length} edges`);
+}
+
+function openModal(html) { $("modalBox").innerHTML = html; $("modal").style.display = "flex"; }
+function closeModal() { $("modal").style.display = "none"; }
+$("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
+
+function openCtx(nodeId, x, y) {
+  ctxNode = state.nodes.find(n => String(n.id) === String(nodeId));
+  if (!ctxNode) return;
+  document.querySelectorAll("#ctx .sub").forEach(s => s.classList.remove("open"));
+  const compat = tools.filter(t => (t.accepts || []).includes(ctxNode.type));
+  $("subCheck").innerHTML = compat.length
+    ? compat.map(t => `<label style="display:block"><input type="checkbox" value="${t.name}" checked> ${t.name}</label>`).join("") +
+      `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
+    : `<span class="muted">no tool for ${ctxNode.type}</span>`;
+  if ($("runChecksBtn")) {
+    $("runChecksBtn").onclick = async () => {
+      const chosen = [...$("subCheck").querySelectorAll("input:checked")].map(i => i.value);
+      $("ctx").style.display = "none";
+      for (const tool of chosen) {
+        status(`running ${tool}...`);
+        await api(`/api/cases/${caseId}/jobs`, {
+          method: "POST",
+          body: JSON.stringify({ node_id: ctxNode.id, tool, type: ctxNode.type, value: ctxNode.value }),
+        });
+      }
+      await loadCase();
+    };
+  }
+  $("subAddCluster").innerHTML = state.clusters.length
+    ? state.clusters.map(c => {
+        const cnt = state.nodes.filter(n => n.cluster_id === c.id).length;
+        return `<button class="act" data-cl="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name} <span class="muted" style="float:right">${cnt}</span></button>`;
+      }).join("")
+    : `<span class="muted">no clusters</span>`;
+  $("subAddCluster").querySelectorAll("button[data-cl]").forEach(btn => {
+    btn.onclick = async () => {
+      await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: Number(btn.dataset.cl) }) });
+      $("ctx").style.display = "none";
+      await loadCase();
+    };
+  });
+  const ctx = $("ctx");
+  ctx.style.left = Math.min(x, window.innerWidth - 250) + "px";
+  ctx.style.top = Math.min(y, window.innerHeight - 300) + "px";
+  ctx.style.display = "block";
+}
+
+renderer.on("clickNode", ({ node, event }) => {
+  if (mergeSource !== null) {
+    const tgt = Number(node);
+    if (tgt !== mergeSource) {
+      api(`/api/cases/${caseId}/merge`, { method: "POST", body: JSON.stringify({ source_id: mergeSource, target_id: tgt }) }).then(loadCase);
+    }
+    mergeSource = null;
+    status("merged");
+    return;
+  }
+  openCtx(node, event.x, event.y + 42);
+});
+renderer.on("clickStage", () => { $("ctx").style.display = "none"; });
+
+document.querySelectorAll("#ctx button[data-sub]").forEach(b => {
+  b.onclick = () => $(b.dataset.sub).classList.toggle("open");
+});
+$("actEdit").onclick = async () => {
+  const label = prompt("Edit text:", ctxNode.label || ctxNode.value);
+  if (label === null) return;
+  await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ label }) });
+  $("ctx").style.display = "none";
+  await loadCase();
+};
+$("actComment").onclick = async () => {
+  const text = prompt("Comment:");
+  if (!text) return;
+  await api(`/api/nodes/${ctxNode.id}/comments`, { method: "POST", body: JSON.stringify({ case_id: caseId, text }) });
+  $("ctx").style.display = "none";
+  await loadCase();
+};
+$("actSource").onclick = async () => {
+  $("ctx").style.display = "none";
+  const comments = state.comments.filter(c => c.node_id === ctxNode.id).map(c => `<div class="item">${c.text}</div>`).join("");
+  let vaultHtml = "";
+  if (ctxNode.sha256) {
+    try { vaultHtml = `<pre>${(await (await fetch(`/api/vault/${ctxNode.sha256}`)).text()).slice(0, 4000)}</pre>`; } catch {}
+  }
+  openModal(`
+    <strong>Data source: ${ctxNode.value}</strong>
+    <div class="muted" style="margin:6px 0">origin: ${ctxNode.origin_source||"-"} · url: ${ctxNode.evidence_url||"-"} · sha256: ${ctxNode.sha256||"-"}</div>
+    ${vaultHtml}
+    <h4>Comments</h4>${comments || '<div class="muted">none</div>'}
+    <div class="row" style="margin-top:10px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
+  `);
+};
+$("subConf").querySelectorAll("button[data-conf]").forEach(b => {
+  b.onclick = async () => {
+    await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ confidence: b.dataset.conf }) });
+    $("ctx").style.display = "none";
+    await loadCase();
+  };
+});
+$("clCreateBtn").onclick = async () => {
+  const name = $("clName").value.trim();
+  if (!name) return;
+  const cl = await api(`/api/cases/${caseId}/clusters`, { method: "POST", body: JSON.stringify({ name, color: $("clColor").value }) });
+  await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: cl.id }) });
+  $("clName").value = "";
+  $("ctx").style.display = "none";
+  await loadCase();
+};
+
+$("addNodeBtn").onclick = async () => {
+  const value = $("nodeVal").value.trim();
+  if (!value) return;
+  await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: $("nodeType").value, value }) });
+  $("nodeVal").value = "";
+  await loadCase();
+};
+$("newCaseBtn").onclick = async () => {
+  const name = prompt("Case name:");
+  if (!name) return;
+  const c = await api("/api/cases", { method: "POST", body: JSON.stringify({ name }) });
+  caseId = c.id;
+  await loadCases();
+};
+$("caseSel").onchange = async (e) => { caseId = Number(e.target.value); await loadCase(); };
+$("mergeBtn").onclick = () => {
+  if (!ctxNode) { status("click a node first"); return; }
+  mergeSource = ctxNode.id;
+  status(`merge: click target for #${mergeSource}`);
+};
+$("searchBox").oninput = async (e) => {
+  const q = e.target.value.trim();
+  if (!q) { drawGraph(); return; }
+  try {
+    const res = await api(`/api/cases/${caseId}/search?q=${encodeURIComponent(q)}`);
+    drawGraph(new Set(res.map(n => n.id)));
+  } catch {}
+};
+$("bulkBtn").onclick = () => {
+  openModal(`
+    <strong>Bulk IOC Import</strong>
+    <textarea id="bulkTxt" rows="6" style="width:100%;margin:8px 0" placeholder="Paste text/CSV..."></textarea>
+    <div class="row">
+      <button id="bulkPrev" class="primary">Extract</button>
+      <button id="bulkCommit">Commit selected</button>
+      <button onclick="document.getElementById('modal').style.display='none'">Close</button>
+    </div>
+    <div id="bulkOut"></div>
+  `);
+  let found = [];
+  $("bulkPrev").onclick = async () => {
+    const res = await api(`/api/cases/${caseId}/import/ioc`, { method: "POST", body: JSON.stringify({ text: $("bulkTxt").value, commit: false }) });
+    found = res.items || [];
+    $("bulkOut").innerHTML = found.map((it, i) => `<label style="display:block"><input type="checkbox" data-i="${i}" checked> [${it.type}] ${it.value}</label>`).join("") || '<span class="muted">nothing found</span>';
+  };
+  $("bulkCommit").onclick = async () => {
+    const picked = [...$("bulkOut").querySelectorAll("input:checked")].map(el => found[Number(el.dataset.i)]);
+    for (const it of picked) {
+      await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: it.type, value: it.raw }) });
+    }
+    closeModal();
+    await loadCase();
+  };
+};
+
+(async () => {
+  renderEdgeFilters();
+  tools = await api("/api/tools");
+  await loadCases();
+  const es = new EventSource("/api/events");
+  es.onmessage = () => loadCase();
+})();
+</script>
+</body>
+</html>
