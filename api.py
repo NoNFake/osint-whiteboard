@@ -204,6 +204,13 @@ async def rollback_job(job_id: int) -> dict[str, int]:
     return res
 
 
+@app.delete("/api/jobs/{job_id}")
+async def delete_job(job_id: int) -> dict[str, int]:
+    res = await db.delete_job(job_id)
+    bus.publish({"type": "job_delete", "job_id": job_id, **res})
+    return res
+
+
 @app.get("/api/events")
 async def events() -> StreamingResponse:
     return StreamingResponse(bus.stream(), media_type="text/event-stream")

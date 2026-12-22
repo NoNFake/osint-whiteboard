@@ -262,6 +262,14 @@
     <button class="act" id="actDelete" style="color:var(--err)">Delete</button>
   </div>
 
+  <!-- Tool Card context menu -->
+  <div id="jobCtx" class="ctx">
+    <button class="act" id="jToggleFold">Collapse / Expand fan</button>
+    <button class="act" id="jCopyJson">Copy Raw JSON</button>
+    <div class="sep"></div>
+    <button class="act" id="jDelete" style="color:var(--err)">Delete Tool Card</button>
+  </div>
+
   <div id="modal"><div class="box" id="modalBox"></div></div>
 
 <script>
@@ -272,7 +280,7 @@ let caseId = null, tools = [], jobs = [];
 let state = { nodes:[], edges:[], clusters:[], comments:[], drawings:[] };
 let mode = "select", penColor = "#ef4444", spaceDown = false;
 let vx = 320, vy = 80, vz = 1;
-let ctxNode = null, connectSource = null, searchFilter = null;
+let ctxNode = null, ctxJob = null, connectSource = null, searchFilter = null;
 let selected = new Set(); // "node:<id>" | "job:<id>"
 let collapsedJobs = new Set(), toolTab = {}; // job_id -> "struct"|"raw"
 let lastCanvasPos = { x: 80, y: 80 };
@@ -356,17 +364,30 @@ $("minimap").onpointerdown = (e) => {
   window.addEventListener("pointerup", up);
 };
 
+let camAnim = 0;
 function focusNode(nodeId) {
   const n = state.nodes.find(x => x.id === nodeId);
   if (!n) return;
-  vz = 1.1;
-  vx = window.innerWidth / 2 - ((n.x || 0) + 100) * vz;
-  vy = window.innerHeight / 2 - ((n.y || 0) + 24) * vz;
+  cancelAnimationFrame(camAnim);
+  const startX = vx, startY = vy, startZ = vz;
+  const targetZ = 1.1;
+  const targetX = window.innerWidth / 2 - ((n.x || 0) + 100) * targetZ;
+  const targetY = window.innerHeight / 2 - ((n.y || 0) + 24) * targetZ;
+  const t0 = performance.now(), dur = 340;
   selected.clear();
   selected.add(`node:${n.id}`);
   updateSelectionUI();
-  applyTransform();
   status(`focused: ${n.label || n.value}`);
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    const e = 1 - Math.pow(1 - p, 3);
+    vx = startX + (targetX - startX) * e;
+    vy = startY + (targetY - startY) * e;
+    vz = startZ + (targetZ - startZ) * e;
+    applyTransform();
+    if (p < 1) camAnim = requestAnimationFrame(step);
+  };
+  camAnim = requestAnimationFrame(step);
 }
 
 function updateSelectionUI() {
@@ -391,6 +412,7 @@ function safeUrl(v) {
 function hideMenus() {
   $("canvasCtx").style.display = "none";
   $("nodeCtx").style.display = "none";
+  $("jobCtx").style.display = "none";
 }
 
 function openModal(html) { $("modalBox").innerHTML = html; $("modal").style.display = "flex"; }
@@ -418,35 +440,60 @@ function autoLayout(force = false) {
   const nodeById = new Map(state.nodes.map(n => [n.id, n]));
   const toSave = [];
   const visitedNodes = new Set();
+  // Column bottom watermark prevents any vertical overlap across subtrees
+  const colBottom = new Map();
+  const reserve = (colX, desiredY, h) => {
+    const colKey = Math.round(colX / 280);
+    const y = Math.max(desiredY, colBottom.get(colKey) ?? 40);
+    colBottom.set(colKey, y + h + 18);
+    return y;
+  };
+  const nodeH = (id) => {
+    const el = nodesLayer.querySelector(`[data-node-id="${id}"]`);
+    return el ? Math.max(54, el.offsetHeight) : 60;
+  };
+  const jobH = (id) => {
+    const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
+    return el ? Math.max(130, el.offsetHeight) : 165;
+  };
 
   function placeNode(node, x, y) {
-    if (visitedNodes.has(node.id)) return y + 72;
+    if (visitedNodes.has(node.id)) return y;
     visitedNodes.add(node.id);
     if (force || node.x == null || node.y == null) {
       if (force || !node.pinned) {
-        node.x = x; node.y = y; node.pinned = 0;
+        const ny = reserve(x, y, nodeH(node.id));
+        node.x = x; node.y = ny; node.pinned = 0;
         toSave.push({ kind: "node", id: node.id, x: node.x, y: node.y, pinned: false });
       }
+    } else {
+      const colKey = Math.round(node.x / 280);
+      colBottom.set(colKey, Math.max(colBottom.get(colKey) ?? 40, node.y + nodeH(node.id) + 18));
     }
     const myJobs = toolJobs.filter(j => j.node_id === node.id);
-    if (!myJobs.length) return (node.y ?? y) + 72;
+    if (!myJobs.length) return (node.y ?? y) + nodeH(node.id) + 18;
 
     let jobY = node.y ?? y;
     for (const j of myJobs) {
+      const jx = (node.x ?? x) + 310;
       if (force || j.x == null || j.y == null) {
         if (force || !j.pinned) {
-          j.x = (node.x ?? x) + 300; j.y = jobY; j.pinned = 0;
+          const njy = reserve(jx, jobY, jobH(j.id));
+          j.x = jx; j.y = njy; j.pinned = 0;
           toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
         }
+      } else {
+        const colKey = Math.round(j.x / 280);
+        colBottom.set(colKey, Math.max(colBottom.get(colKey) ?? 40, j.y + jobH(j.id) + 18));
       }
       const children = state.nodes.filter(n => n.created_by_job_id === j.id && n.id !== node.id);
       let childY = j.y ?? jobY;
       for (const ch of children) {
-        childY = placeNode(ch, (j.x ?? x + 300) + 320, childY);
+        childY = placeNode(ch, (j.x ?? jx) + 320, childY);
       }
-      jobY = Math.max(childY + 20, (j.y ?? jobY) + 175);
+      jobY = Math.max(childY, (j.y ?? jobY) + jobH(j.id) + 18);
     }
-    return Math.max((node.y ?? y) + 72, jobY);
+    return Math.max((node.y ?? y) + nodeH(node.id) + 18, jobY);
   }
 
   const roots = state.nodes.filter(n => !n.created_by_job_id || !jobIds.has(n.created_by_job_id));
@@ -457,7 +504,8 @@ function autoLayout(force = false) {
   for (const j of toolJobs) {
     if (j.x == null || j.y == null) {
       const p = nodeById.get(j.node_id);
-      j.x = (p?.x ?? 40) + 300; j.y = p?.y ?? curY; j.pinned = 0;
+      const jx = (p?.x ?? 40) + 310;
+      j.x = jx; j.y = reserve(jx, p?.y ?? curY, jobH(j.id)); j.pinned = 0;
       toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
     }
   }
@@ -673,6 +721,16 @@ function renderNodesAndTools() {
       renderAll();
     };
     attachDrag(el, "job", j);
+    el.oncontextmenu = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      hideMenus();
+      ctxJob = j;
+      if (!selected.has(`job:${j.id}`)) { selected.clear(); selected.add(`job:${j.id}`); updateSelectionUI(); }
+      const m = $("jobCtx");
+      m.style.left = Math.min(e.clientX, window.innerWidth - 250) + "px";
+      m.style.top = Math.min(e.clientY, window.innerHeight - 140) + "px";
+      m.style.display = "block";
+    };
     nodesLayer.appendChild(el);
   }
 }
@@ -961,6 +1019,23 @@ $("actDelete").onclick = async () => {
   await api(`/api/nodes/${ctxNode.id}`, { method: "DELETE" });
   hideMenus(); await loadCase();
 };
+$("jToggleFold").onclick = () => {
+  if (!ctxJob) return;
+  collapsedJobs.has(ctxJob.id) ? collapsedJobs.delete(ctxJob.id) : collapsedJobs.add(ctxJob.id);
+  hideMenus(); renderAll();
+};
+$("jCopyJson").onclick = async () => {
+  if (!ctxJob) return;
+  await navigator.clipboard.writeText(ctxJob.result_json || ctxJob.error || "{}");
+  hideMenus(); status("json copied");
+};
+$("jDelete").onclick = async () => {
+  const jobIds = [...selected].filter(k => k.startsWith("job:")).map(k => Number(k.split(":")[1]));
+  const targets = jobIds.length ? jobIds : (ctxJob ? [ctxJob.id] : []);
+  selected.clear(); hideMenus();
+  for (const id of targets) await api(`/api/jobs/${id}`, { method: "DELETE" });
+  await loadCase();
+};
 
 // Empty canvas menu handlers
 $("cNewCard").onclick = () => {
@@ -1124,8 +1199,10 @@ document.addEventListener("keydown", async (e) => {
   }
   if ((e.key === "Delete" || e.key === "Backspace") && !typing && selected.size) {
     const nodeIds = [...selected].filter(k => k.startsWith("node:")).map(k => Number(k.split(":")[1]));
-    if (nodeIds.length) {
+    const jobIds = [...selected].filter(k => k.startsWith("job:")).map(k => Number(k.split(":")[1]));
+    if (nodeIds.length || jobIds.length) {
       selected.clear();
+      for (const id of jobIds) await api(`/api/jobs/${id}`, { method: "DELETE" });
       for (const id of nodeIds) await api(`/api/nodes/${id}`, { method: "DELETE" });
       await loadCase();
     }

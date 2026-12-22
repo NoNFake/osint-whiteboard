@@ -361,6 +361,12 @@ class Database:
         await self.db.commit()
         return {"deleted_edges": e_cur.rowcount, "deleted_nodes": n_cur.rowcount}
 
+    async def delete_job(self, job_id: int) -> dict[str, int]:
+        res = await self.rollback_job(job_id)
+        await self.db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        await self.db.commit()
+        return res
+
     async def update_node(
         self,
         node_id: int,
