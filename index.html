@@ -41,6 +41,9 @@
     <input id="searchBox" placeholder="FTS search..." style="width:140px" />
     <button id="bulkBtn">Bulk IOC</button>
     <button id="mergeBtn">Merge SAME_AS</button>
+    <button id="timelineBtn">Timeline</button>
+    <button id="unknownBtn">Unknown</button>
+    <button id="dorksBtn">Dorks</button>
     <span id="status" class="muted" style="margin-left:auto">ready</span>
   </div>
 
@@ -379,6 +382,71 @@ $("bulkBtn").onclick = () => {
     closeModal();
     await loadCase();
   };
+};
+
+$("timelineBtn").onclick = () => {
+  const dated = state.nodes
+    .map(n => ({ ...n, ts: n.valid_from || n.created_at }))
+    .filter(n => n.ts)
+    .sort((a, b) => a.ts.localeCompare(b.ts));
+  const hours = new Array(24).fill(0);
+  dated.forEach(n => { const d = new Date(n.ts); if (!isNaN(d)) hours[d.getUTCHours()]++; });
+  const maxH = Math.max(1, ...hours);
+  const bars = hours.map((c, h) =>
+    `<div title="${h}:00 UTC (${c})" style="flex:1;height:${Math.round((c / maxH) * 44) + 2}px;background:${c ? "#A1A1AA" : "#27272A"}"></div>`
+  ).join("");
+  const rows = dated.slice(-40).reverse().map(n =>
+    `<div class="item"><span class="muted">${n.ts}</span> · [${n.type}] ${n.label || n.value}</div>`
+  ).join("") || '<div class="muted">no events</div>';
+  openModal(`
+    <strong>Timeline (UTC activity)</strong>
+    <div style="display:flex;align-items:flex-end;gap:2px;height:52px;margin:10px 0 4px">${bars}</div>
+    <div class="muted" style="display:flex;justify-content:space-between;margin-bottom:10px"><span>00h</span><span>12h</span><span>23h</span></div>
+    ${rows}
+    <div class="row" style="margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
+  `);
+};
+
+$("unknownBtn").onclick = () => {
+  const unk = jobs.filter(j => j.result_status === "unknown" || j.status === "error");
+  const rows = unk.map(j =>
+    `<div class="item">#${j.id} <strong>${j.tool}</strong> · ${j.normalized_value}<div class="muted">${j.error || j.status}</div></div>`
+  ).join("") || '<div class="muted">no blocked/unknown jobs</div>';
+  openModal(`
+    <strong>Unknown / Manual Review Queue (${unk.length})</strong>
+    <div style="margin-top:8px">${rows}</div>
+    <div class="row" style="margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
+  `);
+};
+
+$("dorksBtn").onclick = () => {
+  const seed = ctxNode ? ctxNode.value : "";
+  openModal(`
+    <strong>Google Dorks Generator</strong>
+    <div class="row" style="margin:8px 0">
+      <input id="dorkQ" value="${seed}" placeholder="username, email, domain..." style="flex:1" />
+      <button id="dorkGen" class="primary">Build</button>
+    </div>
+    <div id="dorkOut"></div>
+    <div class="row" style="margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
+  `);
+  const render = () => {
+    const q = $("dorkQ").value.trim();
+    if (!q) { $("dorkOut").innerHTML = ""; return; }
+    const e = encodeURIComponent;
+    const links = [
+      ["Exact mention", `https://www.google.com/search?q=${e(`"${q}"`)}`],
+      ["Site search", `https://www.google.com/search?q=${e(`site:${q}`)}`],
+      ["Docs (PDF/DOCX/XLSX)", `https://www.google.com/search?q=${e(`"${q}" (filetype:pdf OR filetype:docx OR filetype:xlsx)`)}`],
+      ["Pastes", `https://www.google.com/search?q=${e(`"${q}" (site:pastebin.com OR site:ghostbin.com OR site:rentry.co)`)}`],
+      ["Code / GitHub", `https://www.google.com/search?q=${e(`"${q}" site:github.com`)}`],
+    ];
+    $("dorkOut").innerHTML = links.map(([name, url]) =>
+      `<div class="item"><a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#E4E4E7">${name}</a></div>`
+    ).join("");
+  };
+  $("dorkGen").onclick = render;
+  render();
 };
 
 (async () => {
