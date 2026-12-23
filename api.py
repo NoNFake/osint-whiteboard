@@ -29,6 +29,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        bus.shutdown()
         await db.close()
 
 
