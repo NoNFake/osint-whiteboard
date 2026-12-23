@@ -99,6 +99,13 @@ class ToolRunner:
         sem = self._serial if manifest.get("execution") == "serial" else self._parallel
         timeout = int(manifest.get("timeout", self._timeout))
         script = self.tools_dir / tool / "run.py"
+        # Expand canonical tg:/vk: aliases back to real URLs so HTTP/archive tools can fetch them
+        cli_target = norm
+        if norm.startswith("tg:"):
+            cli_target = f"https://t.me/{norm[3:]}"
+        elif norm.startswith("vk:"):
+            slug = norm[3:]
+            cli_target = f"https://vk.com/id{slug}" if slug.isdigit() else f"https://vk.com/{slug}"
         env = os.environ.copy()
         if proxy := self._next_proxy():
             env["OSINT_PROXY"] = proxy
@@ -109,7 +116,7 @@ class ToolRunner:
                 "uv",
                 "run",
                 str(script),
-                norm,
+                cli_target,
                 "--vault-dir",
                 str(self.vault_dir),
                 stdout=asyncio.subprocess.PIPE,
