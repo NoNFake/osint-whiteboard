@@ -144,6 +144,11 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/config")
+async def get_config() -> dict[str, bool]:
+    return {"debug": os.getenv("OSINT_DEBUG", "").lower() in {"1", "true", "yes"}}
+
+
 @app.get("/api/cases")
 async def list_cases() -> list[dict[str, Any]]:
     return await db.list_cases()
