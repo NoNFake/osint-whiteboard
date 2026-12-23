@@ -494,7 +494,7 @@ function autoLayout(force = false) {
   const toSave = [];
   const visitedNodes = new Set();
   const occupied = []; // real bounding-box list: { x, y, w, h }
-  const GAP_X = 110, GAP_Y = 28;
+  const GAP_X = 96, GAP_Y = 20, MAX_LEAF_ROWS = 6, COL_STEP = 276;
 
   const nodeSize = (id) => {
     const el = nodesLayer.querySelector(`[data-node-id="${id}"]`);
@@ -559,11 +559,29 @@ function autoLayout(force = false) {
         }
       }
       const children = state.nodes.filter(n => n.created_by_job_id === j.id && n.id !== node.id);
-      let childY = j.y ?? jobY;
-      for (const ch of children) {
-        childY = placeNode(ch, (j.x ?? jx) + jsz.w + GAP_X, childY);
+      const baseChildX = (j.x ?? jx) + jsz.w + GAP_X;
+      const expandedKids = children.filter(ch => toolJobs.some(tj => tj.node_id === ch.id));
+      const leafKids = children.filter(ch => !toolJobs.some(tj => tj.node_id === ch.id));
+
+      // Pack leaf results horizontally (max 6 per column) so large scans grow right, not into a tall tower
+      let maxLeafY = j.y ?? jobY;
+      let leafColStart = baseChildX;
+      leafKids.forEach((ch, idx) => {
+        const col = Math.floor(idx / MAX_LEAF_ROWS);
+        const row = idx % MAX_LEAF_ROWS;
+        const cx = baseChildX + col * COL_STEP;
+        const cy = (j.y ?? jobY) + row * (nodeSize(ch.id).h + GAP_Y);
+        const endY = placeNode(ch, cx, cy);
+        maxLeafY = Math.max(maxLeafY, endY);
+        leafColStart = Math.max(leafColStart, cx + COL_STEP);
+      });
+
+      // Place expanded subtrees immediately right of their parent column
+      let childY = leafKids.length ? maxLeafY + 12 : (j.y ?? jobY);
+      for (const ch of expandedKids) {
+        childY = placeNode(ch, baseChildX, childY);
       }
-      jobY = Math.max(childY, (j.y ?? jobY) + jsz.h + GAP_Y);
+      jobY = Math.max(childY, maxLeafY, (j.y ?? jobY) + jsz.h + GAP_Y);
     }
     return Math.max((node.y ?? y) + sz.h + GAP_Y, jobY);
   }
