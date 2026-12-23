@@ -260,9 +260,9 @@ async def stream_username_scan(
         s["idx"] = idx
         cat_counts[s["cat"]] = cat_counts.get(s["cat"], 0) + 1
 
-    yield {"event": "init", "data": {"total": len(sites), "cats": cat_counts}}
-
     job_id = await db.create_job(case_id, "username_scan", handle.lower(), node_id=node_id)
+    yield {"event": "init", "data": {"job_id": job_id, "total": len(sites), "cats": cat_counts}}
+
     sem = asyncio.Semaphore(SCAN_CONCURRENCY)
     q: asyncio.Queue[tuple[int, dict[str, Any], str, str, list[dict[str, Any]]]] = asyncio.Queue()
     found_summary: list[dict[str, Any]] = []
