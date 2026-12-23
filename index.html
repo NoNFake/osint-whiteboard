@@ -55,7 +55,7 @@
       box-shadow:0 4px 16px rgba(0,0,0,.35);
     }
     .node-card:hover { border-color:var(--line2); }
-    .node-card.selected, .tool-card.selected { border-color:var(--accent); box-shadow:0 0 0 1px rgba(108,140,213,.55), 0 8px 24px rgba(0,0,0,.45); }
+    .node-card.selected, .tool-card.selected { border-color:#6c8cd5 !important; box-shadow:0 0 0 2px #6c8cd5, 0 0 18px rgba(108,140,213,.45) !important; z-index:10; }
     .node-card.note { background:rgba(24,24,27,.78); border-style:dashed; color:#d4d4d8; min-width:140px; }
     .node-card.conf-high { border-color:rgba(74,222,128,.38); background:rgba(20,32,25,.92); box-shadow:0 0 0 1px rgba(74,222,128,.12), 0 4px 16px rgba(0,0,0,.35); }
     .node-card.conf-medium { border-color:var(--line); }
@@ -336,19 +336,16 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
+let mmRaf = 0;
 function applyTransform() {
-  // CSS zoom re-rasterizes DOM text crisply at any zoom (no blurry scaled GPU bitmap)
-  if ("zoom" in world.style) {
-    world.style.left = `${vx / vz}px`;
-    world.style.top = `${vy / vz}px`;
-    world.style.transform = "";
-    world.style.zoom = `${vz}`;
-  } else {
-    world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
-  }
+  // Pure transform (no CSS zoom layout thrash, no will-change bitmap lock) = smooth 60fps pan/zoom
+  world.style.left = "0px";
+  world.style.top = "0px";
+  world.style.zoom = "";
+  world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
   viewport.style.backgroundPosition = `${vx}px ${vy}px`;
   viewport.style.backgroundSize = `${32 * vz}px ${32 * vz}px`;
-  renderMinimap();
+  if (!mmRaf) mmRaf = requestAnimationFrame(() => { renderMinimap(); mmRaf = 0; });
 }
 
 let minimapBounds = { minX: 0, minY: 0, scale: 1, padX: 0, padY: 0 };
@@ -492,6 +489,13 @@ function autoLayout(force = false) {
   const jobById = new Map(toolJobs.map(j => [j.id, j]));
   const nodeById = new Map(state.nodes.map(n => [n.id, n]));
   const toSave = [];
+  if (force) {
+    const prev = [
+      ...state.nodes.filter(n => n.x != null && n.y != null).map(n => ({ kind: "node", id: n.id, x: n.x, y: n.y, pinned: !!n.pinned })),
+      ...toolJobs.filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
+    ];
+    if (prev.length) undoStack.push({ type: "move", caseId, items: prev });
+  }
   const GAP_X = 96, GAP_Y = 20;
 
   const confRank = (n) => {
@@ -623,22 +627,24 @@ function getJobBox(id) {
 }
 
 function smartCurve(a, b) {
-  const acx = a.x + a.w / 2, acy = a.y + a.h / 2;
-  const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
-  const dx = bcx - acx, dy = bcy - acy;
-  // Vertical exit when target sits mostly below/above source (whiteboard.beer demo style)
-  if (Math.abs(dy) > Math.abs(dx) * 1.15) {
-    const x1 = acx, y1 = dy >= 0 ? a.y + a.h : a.y;
-    const x2 = bcx, y2 = dy >= 0 ? b.y : b.y + b.h;
-    const cy = Math.max(36, Math.abs(y2 - y1) * 0.48) * (dy >= 0 ? 1 : -1);
-    return `M ${x1} ${y1} C ${x1} ${y1 + cy}, ${x2} ${y2 - cy}, ${x2} ${y2}`;
+  // Pick the shortest pair among the 4 mid-side anchors (never loops through bottom when a side is closer)
+  const anchors = (r) => [
+    { x: r.x + r.w, y: r.y + r.h / 2, nx: 1, ny: 0 },  // right
+    { x: r.x, y: r.y + r.h / 2, nx: -1, ny: 0 },       // left
+    { x: r.x + r.w / 2, y: r.y + r.h, nx: 0, ny: 1 },  // bottom
+    { x: r.x + r.w / 2, y: r.y, nx: 0, ny: -1 },       // top
+  ];
+  const aa = anchors(a), bb = anchors(b);
+  let best = null, bestD = Infinity;
+  for (const p1 of aa) {
+    for (const p2 of bb) {
+      const d = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (d < bestD) { bestD = d; best = [p1, p2]; }
+    }
   }
-  // Horizontal exit left->right or right->left
-  const right = dx >= 0;
-  const x1 = right ? a.x + a.w : a.x, y1 = acy;
-  const x2 = right ? b.x : b.x + b.w, y2 = bcy;
-  const cx = Math.max(44, Math.abs(x2 - x1) * 0.45) * (right ? 1 : -1);
-  return `M ${x1} ${y1} C ${x1 + cx} ${y1}, ${x2 - cx} ${y2}, ${x2} ${y2}`;
+  const [p1, p2] = best;
+  const k = Math.max(36, Math.min(140, bestD * 0.42));
+  return `M ${p1.x} ${p1.y} C ${p1.x + p1.nx * k} ${p1.y + p1.ny * k}, ${p2.x + p2.nx * k} ${p2.y + p2.ny * k}, ${p2.x} ${p2.y}`;
 }
 
 function renderEdges() {
@@ -743,7 +749,7 @@ function attachDrag(el, kind, item) {
       const gid = Number(gidStr);
       const obj = gk === "job" ? jobs.find(x => x.id === gid) : state.nodes.find(x => x.id === gid);
       const dom = nodesLayer.querySelector(gk === "job" ? `[data-job-id="${gid}"]` : `[data-node-id="${gid}"]`);
-      return obj && dom ? { kind: gk, obj, dom, ox: obj.x || 0, oy: obj.y || 0 } : null;
+      return obj && dom ? { kind: gk, obj, dom, ox: obj.x || 0, oy: obj.y || 0, opinned: !!obj.pinned } : null;
     }).filter(Boolean);
 
     let moved = false, raf = 0;
@@ -760,6 +766,11 @@ function attachDrag(el, kind, item) {
     el.onpointerup = () => {
       el.onpointermove = null; el.onpointerup = null;
       if (moved) {
+        undoStack.push({
+          type: "move",
+          caseId,
+          items: group.map(g => ({ kind: g.kind, id: g.obj.id, x: g.ox, y: g.oy, pinned: g.opinned })),
+        });
         for (const g of group) queuePosition(g.kind, g.obj.id, g.obj.x, g.obj.y, true);
       }
     };
@@ -1365,7 +1376,7 @@ async function deleteNodesWithUndo(nodeIds) {
   const idSet = new Set(nodeIds);
   const nodesSnap = state.nodes.filter(n => idSet.has(n.id)).map(n => ({ ...n }));
   const edgesSnap = state.edges.filter(e => idSet.has(e.source_id) || idSet.has(e.target_id)).map(e => ({ ...e }));
-  undoStack.push({ caseId, nodes: nodesSnap, edges: edgesSnap });
+  undoStack.push({ type: "delete", caseId, nodes: nodesSnap, edges: edgesSnap });
   for (const id of nodeIds) await api(`/api/nodes/${id}`, { method: "DELETE" });
   status(`deleted ${nodeIds.length} · Ctrl+Z to undo`);
 }
@@ -1373,6 +1384,16 @@ async function deleteNodesWithUndo(nodeIds) {
 async function undoLastDelete() {
   const snap = undoStack.pop();
   if (!snap || snap.caseId !== caseId) return;
+  if (snap.type === "move") {
+    for (const it of snap.items) {
+      const obj = it.kind === "job" ? jobs.find(j => j.id === it.id) : state.nodes.find(n => n.id === it.id);
+      if (obj) { obj.x = it.x; obj.y = it.y; obj.pinned = it.pinned ? 1 : 0; }
+    }
+    await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: snap.items }) });
+    renderAll();
+    status(`undid move (${snap.items.length})`);
+    return;
+  }
   const idMap = new Map();
   const posItems = [];
   for (const n of snap.nodes) {
