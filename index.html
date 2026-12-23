@@ -559,22 +559,47 @@ function autoLayout(force = false) {
         }
       }
       const children = state.nodes.filter(n => n.created_by_job_id === j.id && n.id !== node.id);
+      const confRank = (n) => {
+        const c = String(n.confidence || "medium").toLowerCase();
+        return c === "high" ? 0 : c === "low" ? 2 : 1;
+      };
       const baseChildX = (j.x ?? jx) + jsz.w + GAP_X;
-      const expandedKids = children.filter(ch => toolJobs.some(tj => tj.node_id === ch.id));
-      const leafKids = children.filter(ch => !toolJobs.some(tj => tj.node_id === ch.id));
+      const expandedKids = children
+        .filter(ch => toolJobs.some(tj => tj.node_id === ch.id))
+        .sort((a, b) => confRank(a) - confRank(b));
+      const leafKids = children
+        .filter(ch => !toolJobs.some(tj => tj.node_id === ch.id))
+        .sort((a, b) => confRank(a) - confRank(b));
 
-      // Pack leaf results horizontally (max 6 per column) so large scans grow right, not into a tall tower
+      // Place each column from the middle row outward so high-confidence hits sit dead-center
+      const centerOrder = (count) => {
+        const mid = Math.floor((count - 1) / 2);
+        const rows = [];
+        for (let d = 0; rows.length < count; d++) {
+          if (d === 0) rows.push(mid);
+          else {
+            if (mid + d < count) rows.push(mid + d);
+            if (mid - d >= 0) rows.push(mid - d);
+          }
+        }
+        return rows;
+      };
+
+      // Each Tool Card is its own layer: high-confidence nodes occupy the inner/center slots, lower ones flow right
       let maxLeafY = j.y ?? jobY;
       let leafColStart = baseChildX;
-      leafKids.forEach((ch, idx) => {
-        const col = Math.floor(idx / MAX_LEAF_ROWS);
-        const row = idx % MAX_LEAF_ROWS;
+      const colCount = Math.ceil(leafKids.length / MAX_LEAF_ROWS);
+      for (let col = 0; col < colCount; col++) {
+        const slice = leafKids.slice(col * MAX_LEAF_ROWS, (col + 1) * MAX_LEAF_ROWS);
+        const rows = centerOrder(slice.length);
         const cx = baseChildX + col * COL_STEP;
-        const cy = (j.y ?? jobY) + row * (nodeSize(ch.id).h + GAP_Y);
-        const endY = placeNode(ch, cx, cy);
-        maxLeafY = Math.max(maxLeafY, endY);
+        slice.forEach((ch, i) => {
+          const cy = (j.y ?? jobY) + rows[i] * (nodeSize(ch.id).h + GAP_Y);
+          const endY = placeNode(ch, cx, cy);
+          maxLeafY = Math.max(maxLeafY, endY);
+        });
         leafColStart = Math.max(leafColStart, cx + COL_STEP);
-      });
+      }
 
       // Place expanded subtrees immediately right of their parent column
       let childY = leafKids.length ? maxLeafY + 12 : (j.y ?? jobY);
