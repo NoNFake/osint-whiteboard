@@ -11,7 +11,8 @@
       --accent:#6366f1; --ok:#4ade80; --err:#f87171; --warn:#fbbf24;
     }
     * { box-sizing:border-box; }
-    html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-size:12px; font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; -webkit-font-smoothing:antialiased; }
+    html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-size:12px; font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; -webkit-font-smoothing:antialiased; user-select:none; }
+    input,textarea,pre,.raw-box,#modal { user-select:text; }
     pre, .raw-box, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
     input,select,textarea,button { background:#09090b; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font-size:11px; font-family:inherit; outline:none; accent-color:#a1a1aa; }
     input:focus,select:focus,textarea:focus { border-color:var(--line2); }
@@ -837,36 +838,58 @@ viewport.addEventListener("pointerdown", (e) => {
     return;
   }
   if (mode === "select" && e.button === 0) {
-    // Marquee box selection
-    const sx = e.clientX, sy = e.clientY;
-    const box = $("marquee");
+    // Figma-style marquee selection: no UI text highlight, live card highlight, edge auto-pan
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    const startW = screenToWorld(e.clientX, e.clientY);
+    let curX = e.clientX, curY = e.clientY;
+    const baseSel = e.shiftKey ? new Set(selected) : new Set();
     if (!e.shiftKey) { selected.clear(); updateSelectionUI(); }
-    box.style.left = sx + "px"; box.style.top = sy + "px";
-    box.style.width = "0px"; box.style.height = "0px";
+    const box = $("marquee");
     box.style.display = "block";
-    const move = (ev) => {
-      const x1 = Math.min(sx, ev.clientX), y1 = Math.min(sy, ev.clientY);
-      const x2 = Math.max(sx, ev.clientX), y2 = Math.max(sy, ev.clientY);
-      box.style.left = x1 + "px"; box.style.top = y1 + "px";
-      box.style.width = (x2 - x1) + "px"; box.style.height = (y2 - y1) + "px";
+    let raf = 0, alive = true;
+
+    const updateBox = () => {
+      const s = { x: startW.x * vz + vx, y: startW.y * vz + vy };
+      const rx1 = Math.min(s.x, curX), ry1 = Math.min(s.y, curY);
+      const rx2 = Math.max(s.x, curX), ry2 = Math.max(s.y, curY);
+      box.style.left = rx1 + "px"; box.style.top = ry1 + "px";
+      box.style.width = (rx2 - rx1) + "px"; box.style.height = (ry2 - ry1) + "px";
+      selected = new Set(baseSel);
+      if (rx2 - rx1 >= 4 || ry2 - ry1 >= 4) {
+        nodesLayer.querySelectorAll(".node-card").forEach(el => {
+          const r = el.getBoundingClientRect();
+          if (r.right >= rx1 && r.left <= rx2 && r.bottom >= ry1 && r.top <= ry2) selected.add(`node:${el.dataset.nodeId}`);
+        });
+        nodesLayer.querySelectorAll(".tool-card").forEach(el => {
+          const r = el.getBoundingClientRect();
+          if (r.right >= rx1 && r.left <= rx2 && r.bottom >= ry1 && r.top <= ry2) selected.add(`job:${el.dataset.jobId}`);
+        });
+      }
+      updateSelectionUI();
     };
-    const up = (ev) => {
+
+    const tick = () => {
+      if (!alive) return;
+      const edge = 44, speed = 12;
+      let panX = 0, panY = 0;
+      if (curX < edge) panX = speed;
+      else if (curX > window.innerWidth - edge) panX = -speed;
+      if (curY < edge) panY = speed;
+      else if (curY > window.innerHeight - edge) panY = -speed;
+      if (panX || panY) { vx += panX; vy += panY; applyTransform(); updateBox(); }
+      raf = requestAnimationFrame(tick);
+    };
+    const move = (ev) => { curX = ev.clientX; curY = ev.clientY; updateBox(); };
+    const up = () => {
+      alive = false; cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       box.style.display = "none";
-      const rx1 = Math.min(sx, ev.clientX), ry1 = Math.min(sy, ev.clientY);
-      const rx2 = Math.max(sx, ev.clientX), ry2 = Math.max(sy, ev.clientY);
-      if (rx2 - rx1 < 4 && ry2 - ry1 < 4) return;
-      nodesLayer.querySelectorAll(".node-card").forEach(el => {
-        const r = el.getBoundingClientRect();
-        if (r.right >= rx1 && r.left <= rx2 && r.bottom >= ry1 && r.top <= ry2) selected.add(`node:${el.dataset.nodeId}`);
-      });
-      nodesLayer.querySelectorAll(".tool-card").forEach(el => {
-        const r = el.getBoundingClientRect();
-        if (r.right >= rx1 && r.left <= rx2 && r.bottom >= ry1 && r.top <= ry2) selected.add(`job:${el.dataset.jobId}`);
-      });
-      updateSelectionUI();
+      updateBox();
     };
+    updateBox();
+    raf = requestAnimationFrame(tick);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     return;
