@@ -22,6 +22,7 @@ from core.ioc import extract_iocs
 from core.norm import generate_name_variants, generate_username_patterns
 from core.runner import ToolRunner
 from core.sse import EventBus
+from core.username_scan import stream_username_scan
 
 db = Database(os.getenv("OSINT_DB", "osint.db"))
 bus = EventBus()
@@ -228,6 +229,14 @@ async def delete_job(job_id: int) -> dict[str, int]:
 @app.get("/api/events")
 async def events() -> StreamingResponse:
     return StreamingResponse(bus.stream(), media_type="text/event-stream")
+
+
+@app.get("/api/scan/username/stream")
+async def scan_username_stream(case_id: int, node_id: int, username: str, structured_only: bool = False) -> StreamingResponse:
+    async def gen():
+        async for ev in stream_username_scan(db, case_id, node_id, username, runner.vault_dir, structured_only=structured_only):
+            yield f"event: {ev['event']}\ndata: {json.dumps(ev['data'], ensure_ascii=False)}\n\n"
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 @app.patch("/api/nodes/positions")

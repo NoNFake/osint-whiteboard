@@ -143,6 +143,19 @@
       overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.45); cursor:crosshair;
     }
     #minimap svg { width:100%; height:100%; display:block; }
+    #scanWidget {
+      position:fixed; left:276px; bottom:62px; z-index:45; display:none;
+      width:410px; background:#0d0d0f; border:1px solid #3f3f46; border-radius:6px;
+      padding:10px 12px; color:#e4e4e7; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+      font-size:10px; box-shadow:0 12px 32px rgba(0,0,0,.6);
+    }
+    #scanWidget.open { display:block; }
+    #scanWidget .sw-head { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:8px; gap:8px; }
+    #scanWidget .sw-big { font-size:20px; font-weight:700; color:#fafafa; line-height:1; }
+    #scanWidget .sw-cats { margin-bottom:8px; line-height:1.45; }
+    #scanWidget .sw-cat { display:flex; justify-content:space-between; gap:8px; white-space:pre; }
+    #scanCanvas { display:block; cursor:crosshair; margin:4px 0 8px; image-rendering:pixelated; }
+    #scanTip { position:fixed; display:none; pointer-events:none; z-index:70; background:#18181b; border:1px solid #52525b; padding:3px 6px; border-radius:3px; font-size:10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#fafafa; }
     pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0b0d; border:1px solid var(--line); padding:8px; font-size:11px; }
   </style>
 </head>
@@ -192,6 +205,26 @@
   </div>
 
   <div id="minimap" title="Click or drag to navigate"><svg id="minimapSvg"></svg></div>
+
+  <div id="scanWidget">
+    <div class="sw-head">
+      <div>
+        <div><strong id="swState">SCANNING</strong> · <span id="swTarget" class="muted"></span></div>
+        <div class="muted"><span id="swCount">0 / 0</span> · <span id="swTimer">00:00</span> ELAPSED</div>
+      </div>
+      <div style="text-align:right">
+        <div class="sw-big" id="swFound">000</div>
+        <div class="muted" style="font-size:9px">SITES FOUND <button id="swClose" style="padding:0 4px;font-size:9px;margin-left:4px">×</button></div>
+      </div>
+    </div>
+    <div class="sw-cats" id="swCats"></div>
+    <canvas id="scanCanvas"></canvas>
+    <div class="row" style="justify-content:space-between;margin:0;font-size:9px;color:#a1a1aa">
+      <span id="swSummary">000 found in 00:00</span>
+      <span># FOUND  : NOT FOUND  ? BLOCKED  . WAITING</span>
+    </div>
+  </div>
+  <div id="scanTip"></div>
 
   <div id="pencilPalette">
     <button class="swatch active" data-col="#ef4444" style="background:#ef4444"></button>
@@ -1018,14 +1051,20 @@ function openNodeCtx(node, x, y) {
       await loadCase();
     };
   } else {
-    $("subCheck").innerHTML = compat.length
+    const matrixBtn = node.type === "username"
+      ? `<button class="act" id="runMatrixScanBtn" style="color:#fafafa;font-weight:600">Matrix scan (curl_cffi)</button><div class="sep"></div>`
+      : "";
+    $("subCheck").innerHTML = matrixBtn + (compat.length
       ? compat.map(t => {
           const noKey = t.configured === false;
           const ran = doneTools.has(t.name);
           const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
           return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
         }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
-      : `<span class="muted">no tool for ${node.type}</span>`;
+      : `<span class="muted">no tool for ${node.type}</span>`);
+    if ($("runMatrixScanBtn")) {
+      $("runMatrixScanBtn").onclick = () => { hideMenus(); startMatrixScan(node); };
+    }
     if ($("runChecksBtn")) {
       $("runChecksBtn").onclick = async () => {
         const chosen = [...$("subCheck").querySelectorAll("input:checked")].map(i => i.value);
@@ -1511,6 +1550,127 @@ async function loadCase() {
   autoLayout(false);
   renderAll();
   status(`${state.nodes.length} nodes · ${jobs.length} jobs`);
+}
+
+let scanEs = null, scanTimer = null;
+const SCAN_CFG = {
+  cols: 64, size: 4, gap: 2,
+  colors: { waiting: "#222222", not_found: "#3a3a3a", unknown: "#664d00", found: "#ffffff" },
+  labels: [
+    ["social", "SOCIAL AND MESSAGING"],
+    ["creator", "CREATOR AND MEDIA   "],
+    ["dev", "DEVELOPER AND TECH  "],
+    ["gaming", "GAMING              "],
+    ["commerce", "COMMERCE AND LINKS  "],
+    ["long_tail", "LONG TAIL           "],
+  ],
+};
+$("swClose").onclick = () => { if (scanEs) scanEs.close(); clearInterval(scanTimer); $("scanWidget").classList.remove("open"); $("scanTip").style.display = "none"; };
+
+function fmtMMSS(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function startMatrixScan(node) {
+  if (scanEs) scanEs.close();
+  clearInterval(scanTimer);
+  const w = $("scanWidget"), canvas = $("scanCanvas"), ctx = canvas.getContext("2d");
+  const tip = $("scanTip");
+  w.classList.add("open");
+  $("swState").textContent = "SCANNING";
+  $("swTarget").textContent = node.value;
+  $("swFound").textContent = "000";
+  $("swCount").textContent = "0 / 0";
+  $("swTimer").textContent = "00:00";
+
+  let total = 0, checked = 0, found = 0, cats = {}, catFound = {}, cells = [];
+  const t0 = Date.now();
+  const renderCats = () => {
+    $("swCats").innerHTML = SCAN_CFG.labels.map(([k, lbl]) => {
+      const tot = cats[k] || 0, f = catFound[k] || 0;
+      const n = tot ? Math.min(10, Math.round((f / tot) * 10)) : 0;
+      const bar = "#".repeat(n) + ".".repeat(10 - n);
+      return `<div class="sw-cat"><span>${lbl}</span><span>[${bar}] ${String(f).padStart(3,"0")}/${String(tot).padStart(3,"0")}</span></div>`;
+    }).join("");
+  };
+  const drawCell = (idx, st) => {
+    const step = SCAN_CFG.size + SCAN_CFG.gap;
+    const x = (idx % SCAN_CFG.cols) * step;
+    const y = Math.floor(idx / SCAN_CFG.cols) * step;
+    ctx.fillStyle = SCAN_CFG.colors[st] || SCAN_CFG.colors.waiting;
+    ctx.fillRect(x, y, SCAN_CFG.size, SCAN_CFG.size);
+  };
+
+  scanTimer = setInterval(() => {
+    $("swTimer").textContent = fmtMMSS(Math.floor((Date.now() - t0) / 1000));
+  }, 500);
+
+  canvas.onmousemove = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const step = SCAN_CFG.size + SCAN_CFG.gap;
+    const col = Math.floor((e.clientX - r.left) / step);
+    const row = Math.floor((e.clientY - r.top) / step);
+    const idx = row * SCAN_CFG.cols + col;
+    if (col < 0 || col >= SCAN_CFG.cols || row < 0 || !cells[idx]) { tip.style.display = "none"; return; }
+    const c = cells[idx];
+    tip.textContent = `${c.site} · ${c.status}`;
+    tip.style.left = (e.clientX + 10) + "px";
+    tip.style.top = (e.clientY + 10) + "px";
+    tip.style.display = "block";
+  };
+  canvas.onmouseleave = () => { tip.style.display = "none"; };
+  canvas.onclick = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const step = SCAN_CFG.size + SCAN_CFG.gap;
+    const idx = Math.floor((e.clientY - r.top) / step) * SCAN_CFG.cols + Math.floor((e.clientX - r.left) / step);
+    const c = cells[idx];
+    if (!c || c.status !== "found") return;
+    const match = state.nodes.find(n => (n.value || "").toLowerCase() === (c.url || "").toLowerCase());
+    if (match) focusNode(match.id);
+    else status(`found: ${c.site} (${c.url})`);
+  };
+
+  const url = `/api/scan/username/stream?case_id=${caseId}&node_id=${node.id}&username=${encodeURIComponent(node.value)}`;
+  scanEs = new EventSource(url);
+  scanEs.addEventListener("init", (ev) => {
+    const d = JSON.parse(ev.data);
+    total = d.total; cats = d.cats || {}; catFound = {};
+    cells = new Array(total).fill(null);
+    const rows = Math.max(1, Math.ceil(total / SCAN_CFG.cols));
+    const step = SCAN_CFG.size + SCAN_CFG.gap;
+    canvas.width = SCAN_CFG.cols * step;
+    canvas.height = rows * step;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < total; i++) drawCell(i, "waiting");
+    $("swCount").textContent = `0 / ${total}`;
+    renderCats();
+  });
+  scanEs.addEventListener("tick", (ev) => {
+    const d = JSON.parse(ev.data);
+    checked++;
+    cells[d.idx] = { site: d.site, status: d.status, url: d.url, cat: d.cat };
+    drawCell(d.idx, d.status);
+    if (d.status === "found") {
+      found++;
+      catFound[d.cat] = (catFound[d.cat] || 0) + 1;
+      $("swFound").textContent = String(found).padStart(3, "0");
+    }
+    $("swCount").textContent = `${checked} / ${total}`;
+    renderCats();
+  });
+  scanEs.addEventListener("done", async (ev) => {
+    const d = JSON.parse(ev.data);
+    scanEs.close(); clearInterval(scanTimer);
+    $("swState").textContent = "COMPLETE";
+    const tStr = fmtMMSS(d.elapsed_sec || 0);
+    $("swTimer").textContent = tStr;
+    const top = Object.entries(catFound).sort((a, b) => b[1] - a[1])[0];
+    $("swSummary").textContent = `${String(d.found).padStart(3, "0")} found in ${tStr}` + (top ? ` · top: ${top[0]}` : "");
+    await loadCase();
+  });
+  scanEs.onerror = () => { if (scanEs) scanEs.close(); clearInterval(scanTimer); $("swState").textContent = "STOPPED"; };
 }
 
 (async () => {
