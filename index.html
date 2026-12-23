@@ -57,6 +57,9 @@
     .node-card:hover { border-color:var(--line2); }
     .node-card.selected, .tool-card.selected { border-color:var(--accent); box-shadow:0 0 0 1px rgba(99,102,241,.45), 0 6px 20px rgba(0,0,0,.45); }
     .node-card.note { background:rgba(24,24,27,.78); border-style:dashed; color:#d4d4d8; min-width:140px; }
+    .node-card.conf-high { border-left:3px solid rgba(74,222,128,.75); background:rgba(20,34,26,.92); }
+    .node-card.conf-medium { border-left:3px solid #52525b; }
+    .node-card.conf-low { border-left:3px solid rgba(251,191,36,.75); background:rgba(36,30,18,.92); }
     .node-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px; }
     .node-type { font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
     .node-val { font-size:12px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -269,9 +272,9 @@
     <button class="act" id="actSource">Data source</button>
     <button class="act" data-sub="subConf">Confidence level ▸</button>
     <div class="sub" id="subConf">
-      <button class="act" data-conf="high">High</button>
-      <button class="act" data-conf="medium">Medium</button>
-      <button class="act" data-conf="low">Low</button>
+      <button class="act" data-conf="high"><span class="dot" style="background:var(--ok)"></span>High</button>
+      <button class="act" data-conf="medium"><span class="dot" style="background:#71717a"></span>Medium</button>
+      <button class="act" data-conf="low"><span class="dot" style="background:var(--warn)"></span>Low</button>
     </div>
     <button class="act" data-sub="subMakeCluster">Make a cluster ▸</button>
     <div class="sub" id="subMakeCluster">
@@ -728,12 +731,12 @@ function renderNodesAndTools() {
     if (searchFilter && !searchFilter.has(n.id)) continue;
     const el = document.createElement("div");
     const isNote = n.type === "note";
-    el.className = "node-card" + (isNote ? " note" : "");
+    const conf = (n.confidence || "medium").toLowerCase();
+    el.className = "node-card" + (isNote ? " note" : ` conf-${conf}`);
     el.dataset.nodeId = n.id;
     el.style.left = (n.x || 0) + "px";
     el.style.top = (n.y || 0) + "px";
     const cl = n.cluster_id ? clusterById(n.cluster_id) : null;
-    const conf = (n.confidence || "medium").toLowerCase();
     let imgPreview = "";
     if (n.type === "image") {
       let meta = {};
