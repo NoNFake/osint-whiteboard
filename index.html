@@ -489,12 +489,10 @@ function visibleToolJobs() {
 
 function autoLayout(force = false) {
   const toolJobs = visibleToolJobs();
-  const jobIds = new Set(toolJobs.map(j => j.id));
+  const jobById = new Map(toolJobs.map(j => [j.id, j]));
   const nodeById = new Map(state.nodes.map(n => [n.id, n]));
   const toSave = [];
-  const visitedNodes = new Set();
-  const occupied = [];
-  const GAP_X = 72, GAP_Y = 18, MAX_LEAF_ROWS = 5, COL_STEP = 264;
+  const GAP_X = 96, GAP_Y = 20;
 
   const confRank = (n) => {
     const c = String(n.confidence || "medium").toLowerCase();
@@ -506,153 +504,104 @@ function autoLayout(force = false) {
   };
   const jobSize = (id) => {
     const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
-    const j = toolJobs.find(x => x.id === id);
+    const j = jobById.get(id);
     if (j && j.tool === "username_scan" && liveScans.has(id)) {
       return { w: el ? Math.max(418, el.offsetWidth) : 418, h: el ? Math.max(290, el.offsetHeight) : 310 };
     }
     return { w: el ? Math.max(250, el.offsetWidth) : 260, h: el ? Math.max(104, el.offsetHeight) : 130 };
   };
 
-  if (!force) {
-    for (const n of state.nodes) {
-      if (n.x != null && n.y != null) { const sz = nodeSize(n.id); occupied.push({ x: n.x, y: n.y, ...sz }); }
+  // Compute strict BFS depth: root node (0) -> job (1) -> found node (2) -> next job (3) -> ...
+  const depth = new Map();
+  const parentOf = new Map();
+  const queue = [];
+  for (const n of state.nodes) {
+    if (!n.created_by_job_id || !jobById.has(n.created_by_job_id)) {
+      depth.set(`node:${n.id}`, 0);
+      queue.push({ kind: "node", obj: n, d: 0 });
     }
-    for (const j of toolJobs) {
-      if (j.x != null && j.y != null) { const sz = jobSize(j.id); occupied.push({ x: j.x, y: j.y, ...sz }); }
+  }
+  while (queue.length) {
+    const { kind, obj, d } = queue.shift();
+    if (kind === "node") {
+      for (const j of toolJobs) {
+        if (j.node_id !== obj.id) continue;
+        const k = `job:${j.id}`;
+        if (!depth.has(k)) {
+          depth.set(k, d + 1);
+          parentOf.set(k, `node:${obj.id}`);
+          queue.push({ kind: "job", obj: j, d: d + 1 });
+        }
+      }
+    } else {
+      for (const ch of state.nodes) {
+        if (ch.created_by_job_id !== obj.id) continue;
+        const k = `node:${ch.id}`;
+        if (!depth.has(k)) {
+          depth.set(k, d + 1);
+          parentOf.set(k, `job:${obj.id}`);
+          queue.push({ kind: "node", obj: ch, d: d + 1 });
+        }
+      }
     }
   }
 
-  function placeFree(x, desiredY, w, h) {
-    let y = Math.max(40, desiredY);
-    for (let i = 0; i < 160; i++) {
-      const hit = occupied.find(b =>
-        x < b.x + b.w + 18 && x + w + 18 > b.x &&
-        y < b.y + b.h + GAP_Y && y + h + GAP_Y > b.y
-      );
-      if (!hit) break;
-      y = hit.y + hit.h + GAP_Y;
-    }
-    occupied.push({ x, y, w, h });
-    return { x, y };
+  // Group into strict left-to-right columns by depth
+  const cols = new Map();
+  const addToCol = (kind, obj) => {
+    const k = `${kind}:${obj.id}`;
+    const d = depth.get(k) ?? 0;
+    if (!cols.has(d)) cols.set(d, []);
+    cols.get(d).push({ kind, obj, key: k, sz: kind === "job" ? jobSize(obj.id) : nodeSize(obj.id) });
+  };
+  state.nodes.forEach(n => addToCol("node", n));
+  toolJobs.forEach(j => addToCol("job", j));
+
+  const sortedDepths = [...cols.keys()].sort((a, b) => a - b);
+  const posY = new Map();
+  let colX = 40;
+  let maxColH = 0;
+
+  for (const d of sortedDepths) {
+    const items = cols.get(d);
+    const totalH = items.reduce((s, it) => s + it.sz.h, 0) + Math.max(0, items.length - 1) * GAP_Y;
+    maxColH = Math.max(maxColH, totalH);
   }
+  const centerY = 40 + maxColH / 2;
 
-  // Hub-and-spoke lateral layout: root in center, branches alternate right (+1) and left (-1)
-  function placeNode(node, x, y, dir = 1) {
-    if (visitedNodes.has(node.id)) return { minY: y, maxY: y + 58, maxX: x + 220 };
-    visitedNodes.add(node.id);
-    const sz = nodeSize(node.id);
-    if (force || node.x == null || node.y == null) {
-      if (force || !node.pinned) {
-        const pos = placeFree(x, y, sz.w, sz.h);
-        node.x = pos.x; node.y = pos.y; node.pinned = 0;
-        toSave.push({ kind: "node", id: node.id, x: pos.x, y: pos.y, pinned: false });
+  for (const d of sortedDepths) {
+    const items = cols.get(d);
+    // Keep branches ordered by their parent's Y (minimizes edge crossings), then confidence (high first)
+    items.sort((a, b) => {
+      const pa = posY.get(parentOf.get(a.key)) ?? 0;
+      const pb = posY.get(parentOf.get(b.key)) ?? 0;
+      if (pa !== pb) return pa - pb;
+      if (a.kind === "node" && b.kind === "node") {
+        const cr = confRank(a.obj) - confRank(b.obj);
+        if (cr !== 0) return cr;
       }
-    }
-    const myJobs = toolJobs.filter(j => j.node_id === node.id);
-    if (!myJobs.length) {
-      return { minY: node.y ?? y, maxY: (node.y ?? y) + sz.h, maxX: (node.x ?? x) + sz.w };
-    }
-
-    const emptyJobs = myJobs.filter(j => !state.nodes.some(n => n.created_by_job_id === j.id && n.id !== node.id));
-    const richJobs = myJobs.filter(j => state.nodes.some(n => n.created_by_job_id === j.id && n.id !== node.id));
-    const orderedJobs = [...richJobs, ...emptyJobs];
-
-    let sideY = { 1: node.y ?? y, [-1]: node.y ?? y };
-    let subMinY = Infinity, subMaxY = -Infinity, subMaxX = (node.x ?? x) + sz.w;
-
-    orderedJobs.forEach((j, jIdx) => {
-      // Alternate sides at the root level for true bilateral whiteboard.beer symmetry
-      const jDir = x === 40 && myJobs.length > 1 ? (jIdx % 2 === 0 ? 1 : -1) : dir;
-      const jsz = jobSize(j.id);
-      const jx = jDir === 1 ? (node.x ?? x) + sz.w + GAP_X : (node.x ?? x) - jsz.w - GAP_X;
-      if (force || j.x == null || j.y == null) {
-        if (force || !j.pinned) {
-          const jpos = placeFree(jx, sideY[jDir], jsz.w, jsz.h);
-          j.x = jpos.x; j.y = jpos.y; j.pinned = 0;
-          toSave.push({ kind: "job", id: j.id, x: jpos.x, y: jpos.y, pinned: false });
-        }
-      }
-      const children = state.nodes.filter(n => n.created_by_job_id === j.id && n.id !== node.id);
-      const baseChildX = jDir === 1 ? (j.x ?? jx) + jsz.w + GAP_X : (j.x ?? jx) - COL_STEP;
-      const expandedKids = children.filter(ch => toolJobs.some(tj => tj.node_id === ch.id)).sort((a, b) => confRank(a) - confRank(b));
-      const leafKids = children.filter(ch => !toolJobs.some(tj => tj.node_id === ch.id)).sort((a, b) => confRank(a) - confRank(b));
-
-      let localMinY = j.y ?? sideY[jDir], localMaxY = (j.y ?? sideY[jDir]) + jsz.h, localMaxX = (j.x ?? jx) + jsz.w;
-
-      if (leafKids.length) {
-        const colCount = Math.ceil(leafKids.length / MAX_LEAF_ROWS);
-        for (let col = 0; col < colCount; col++) {
-          const slice = leafKids.slice(col * MAX_LEAF_ROWS, (col + 1) * MAX_LEAF_ROWS);
-          const cx = baseChildX + jDir * col * COL_STEP;
-          slice.forEach((ch, row) => {
-            const box = placeNode(ch, cx, (j.y ?? sideY[jDir]) + row * 68, jDir);
-            localMinY = Math.min(localMinY, box.minY);
-            localMaxY = Math.max(localMaxY, box.maxY);
-            localMaxX = Math.max(localMaxX, box.maxX);
-          });
-        }
-      }
-
-      if (expandedKids.length) {
-        let expX = leafKids.length ? (jDir === 1 ? localMaxX + GAP_X : baseChildX - jDir * COL_STEP) : baseChildX;
-        let expY = j.y ?? sideY[jDir];
-        const perCol = expandedKids.length > 3 ? 2 : 1;
-        expandedKids.forEach((ch, idx) => {
-          const box = placeNode(ch, expX, expY, jDir);
-          localMinY = Math.min(localMinY, box.minY);
-          localMaxY = Math.max(localMaxY, box.maxY);
-          localMaxX = Math.max(localMaxX, box.maxX);
-          if ((idx + 1) % perCol === 0) {
-            expX = jDir === 1 ? localMaxX + GAP_X : expX - COL_STEP - GAP_X;
-            expY = j.y ?? sideY[jDir];
-          } else {
-            expY = box.maxY + GAP_Y * 2;
-          }
-        });
-      }
-
-      if ((force || !j.pinned) && children.length) {
-        const minCY = Math.min(...children.map(c => c.y ?? sideY[jDir]));
-        const maxCY = Math.max(...children.map(c => (c.y ?? sideY[jDir]) + nodeSize(c.id).h));
-        j.y = Math.round((minCY + maxCY) / 2 - jsz.h / 2);
-        const existing = toSave.find(p => p.kind === "job" && p.id === j.id);
-        if (existing) existing.y = j.y;
-        else toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
-      }
-      subMinY = Math.min(subMinY, j.y ?? sideY[jDir], localMinY);
-      subMaxY = Math.max(subMaxY, (j.y ?? sideY[jDir]) + jsz.h, localMaxY);
-      subMaxX = Math.max(subMaxX, localMaxX);
-      sideY[jDir] = Math.max(localMaxY + GAP_Y, (j.y ?? sideY[jDir]) + jsz.h + GAP_Y);
+      return a.obj.id - b.obj.id;
     });
 
-    if ((force || !node.pinned) && myJobs.length) {
-      const minJY = Math.min(...myJobs.map(j => j.y ?? y));
-      const maxJY = Math.max(...myJobs.map(j => (j.y ?? y) + jobSize(j.id).h));
-      node.y = Math.round((minJY + maxJY) / 2 - sz.h / 2);
-      const existing = toSave.find(p => p.kind === "node" && p.id === node.id);
-      if (existing) existing.y = node.y;
-      else toSave.push({ kind: "node", id: node.id, x: node.x, y: node.y, pinned: false });
+    const totalH = items.reduce((s, it) => s + it.sz.h, 0) + Math.max(0, items.length - 1) * GAP_Y;
+    let y = Math.round(centerY - totalH / 2);
+    let colW = 0;
+    for (const it of items) {
+      colW = Math.max(colW, it.sz.w);
+      if (force || it.obj.x == null || it.obj.y == null) {
+        if (force || !it.obj.pinned) {
+          it.obj.x = colX;
+          it.obj.y = y;
+          it.obj.pinned = 0;
+          toSave.push({ kind: it.kind, id: it.obj.id, x: colX, y, pinned: false });
+        }
+      }
+      posY.set(it.key, (it.obj.y ?? y) + it.sz.h / 2);
+      y += it.sz.h + GAP_Y;
     }
-    return { minY: Math.min(node.y ?? y, subMinY), maxY: Math.max((node.y ?? y) + sz.h, subMaxY), maxX: subMaxX };
+    colX += colW + GAP_X;
   }
 
-  const roots = state.nodes.filter(n => !n.created_by_job_id || !jobIds.has(n.created_by_job_id));
-  let curY = 40;
-  for (const r of roots) {
-    const box = placeNode(r, 40, curY);
-    curY = box.maxY + GAP_Y * 2;
-  }
-
-  for (const j of toolJobs) {
-    if (j.x == null || j.y == null) {
-      const p = nodeById.get(j.node_id);
-      const psz = p ? nodeSize(p.id) : { w: 220, h: 58 };
-      const jsz = jobSize(j.id);
-      const pos = placeFree((p?.x ?? 40) + psz.w + GAP_X, p?.y ?? curY, jsz.w, jsz.h);
-      j.x = pos.x; j.y = pos.y; j.pinned = 0;
-      toSave.push({ kind: "job", id: j.id, x: pos.x, y: pos.y, pinned: false });
-    }
-  }
   if (toSave.length) api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: toSave }) });
 }
 
