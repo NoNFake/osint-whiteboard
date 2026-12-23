@@ -691,7 +691,6 @@ function autoLayout(force = false, onlyMissing = false) {
     ...toolJobs.filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
   ];
   if (force && prev.length) undoStack.push({ type: "move", caseId, items: prev });
-  const GAP_X = 96, GAP_Y = 20;
 
   const confRank = (n) => {
     const c = String(n.confidence || "medium").toLowerCase();
@@ -699,15 +698,26 @@ function autoLayout(force = false, onlyMissing = false) {
   };
   const nodeSize = (id) => {
     const el = nodesLayer.querySelector(`[data-node-id="${id}"]`);
-    return { w: el ? Math.max(190, Math.min(256, el.offsetWidth)) : 220, h: el ? Math.max(52, el.offsetHeight) : 58 };
+    const n = nodeById.get(id);
+    const minH = n && n.type === "image" ? 176 : 62;
+    const pillPad = n && n.cluster_id ? 18 : 0;
+    return {
+      w: el && el.offsetWidth ? Math.max(190, Math.min(256, el.offsetWidth)) : 220,
+      h: Math.max(minH, el ? el.offsetHeight : 0) + pillPad,
+    };
   };
   const jobSize = (id) => {
     const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
     const j = jobById.get(id);
     if (j && j.tool === "username_scan" && liveScans.has(id)) {
-      return { w: el ? Math.max(418, el.offsetWidth) : 418, h: el ? Math.max(290, el.offsetHeight) : 310 };
+      return { w: el && el.offsetWidth ? Math.max(418, el.offsetWidth) : 418, h: Math.max(310, el ? el.offsetHeight : 0) };
     }
-    return { w: el ? Math.max(250, el.offsetWidth) : 260, h: el ? Math.max(104, el.offsetHeight) : 130 };
+    const hasPivots = !!(j && j.result_json && j.result_json.includes('"pivots":[{'));
+    const minH = hasPivots ? 186 : 124;
+    return {
+      w: el && el.offsetWidth ? Math.max(250, el.offsetWidth) : 260,
+      h: Math.max(minH, el ? el.offsetHeight : 0),
+    };
   };
 
   // Compute strict BFS depth: root node (0) -> job (1) -> found node (2) -> next job (3) -> ...
@@ -828,8 +838,9 @@ function autoLayout(force = false, onlyMissing = false) {
   };
 
   const roots = [...itemByKey.keys()].filter(k => !parentOf.has(k) || !itemByKey.has(parentOf.get(k)));
+  for (const rk of roots) measure(rk);
   roots.sort((ka, kb) => {
-    const diff = measure(kb) - measure(ka);
+    const diff = subH.get(kb) - subH.get(ka);
     return diff !== 0 ? diff : itemByKey.get(ka).obj.id - itemByKey.get(kb).obj.id;
   });
 
@@ -842,15 +853,37 @@ function autoLayout(force = false, onlyMissing = false) {
     curX += colMaxW.get(d) + GAP_X_TREE;
   }
 
+  const PAD = 12;
+  const occupied = [];
+  const shouldKeep = (it) => !force && it.obj.x != null && it.obj.y != null && (onlyMissing || it.obj.pinned);
+  if (!force) {
+    for (const it of itemByKey.values()) {
+      if (shouldKeep(it)) occupied.push({ x: it.obj.x, y: it.obj.y, w: it.sz.w, h: it.sz.h });
+    }
+  }
+  const bumpDown = (x, y, w, h) => {
+    let curY = y;
+    for (let i = 0; i < 200; i++) {
+      const hit = occupied.find(r =>
+        x < r.x + r.w + PAD && x + w + PAD > r.x && curY < r.y + r.h + PAD && curY + h + PAD > r.y
+      );
+      if (!hit) break;
+      curY = hit.y + hit.h + PAD;
+    }
+    return curY;
+  };
+
   const place = (k, topY) => {
     const it = itemByKey.get(k);
     const kids = childrenOf.get(k) || [];
     const totalH = subH.get(k) || it.sz.h;
-    const hasPos = it.obj.x != null && it.obj.y != null;
-    const keep = !force && hasPos && (onlyMissing || it.obj.pinned);
-    if (!keep) {
+    if (!shouldKeep(it)) {
       const x = colX.get(it.d) ?? 40;
-      const y = Math.round(topY + (totalH - it.sz.h) / 2);
+      let y = Math.round(topY + (totalH - it.sz.h) / 2);
+      if (!force) {
+        y = bumpDown(x, y, it.sz.w, it.sz.h);
+        occupied.push({ x, y, w: it.sz.w, h: it.sz.h });
+      }
       it.obj.x = x;
       it.obj.y = y;
       it.obj.pinned = 0;
@@ -2030,12 +2063,7 @@ $("fitBtn").onclick = () => {
   applyTransform();
 };
 const runRespectLayout = () => {
-  const prev = [
-    ...state.nodes.filter(n => n.x != null && n.y != null).map(n => ({ kind: "node", id: n.id, x: n.x, y: n.y, pinned: !!n.pinned })),
-    ...visibleToolJobs().filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
-  ];
-  if (prev.length) undoStack.push({ type: "move", caseId, items: prev });
-  autoLayout(false, false); renderAll(); $("fitBtn").click(); status("auto-layout (pinned kept, no overlap)");
+  autoLayout(true, false); renderAll(); $("fitBtn").click(); status("auto-layout (Ctrl+Z to undo)");
 };
 viewport.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; });
 viewport.addEventListener("drop", (e) => {
