@@ -20,6 +20,10 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 
+DATE_LIKE_RE = re.compile(r"^(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]\d{1,2})?$")
+DATE_DMY_RE = re.compile(r"^\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2}(?:[ T]\d{1,2})?$")
+
+
 def extract_iocs(text: str) -> list[dict[str, str]]:
     seen: set[tuple[str, str]] = set()
     email_domains: set[str] = set()
@@ -36,8 +40,11 @@ def extract_iocs(text: str) -> list[dict[str, str]]:
             if ioc_type == "domain" and raw.lower() in email_domains:
                 continue
             norm = normalize(ioc_type, raw)
-            if ioc_type == "phone" and len(re.sub(r"\D", "", norm)) < 10:
-                continue
+            if ioc_type == "phone":
+                if DATE_LIKE_RE.match(raw) or DATE_DMY_RE.match(raw) or len(re.sub(r"\D", "", norm)) < 10:
+                    continue
+                if text[match.end():match.end() + 1] == ":":
+                    continue
             if ioc_type == "email":
                 email_domains.add(raw.split("@", 1)[1].lower())
             key = (ioc_type, norm)
@@ -53,9 +60,11 @@ if __name__ == "__main__":
         "Mail J.Doe+1@gmail.com, site example.com, ip 1.2.3.4, bad 999.1.1.1, "
         "tg @durov, tel +380 (50) 123-45-67, eth 0x" + "a" * 40 + " "
         "btc bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 "
-        "trc20 T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+        "trc20 T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb "
+        "created 2017-05-07 18:07:35 and 2026-12-23 13:00 and 23.12.2026 14"
     )
     found = {(i["type"], i["value"]) for i in extract_iocs(sample)}
+    assert not any(t == "phone" and "2017" in v or "2026" in v for t, v in found)
     assert ("email", "jdoe@gmail.com") in found
     assert ("domain", "example.com") in found
     assert ("domain", "gmail.com") not in found
