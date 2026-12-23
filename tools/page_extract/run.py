@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -35,6 +36,29 @@ BOT_MARKERS = (
     "cf-challenge-running",
     "checking your browser before accessing",
 )
+
+
+SOCIAL_HOSTS = (
+    "linkedin.com", "t.me", "telegram.me", "x.com", "twitter.com", "leetcode.com",
+    "gitlab.com", "github.com", "instagram.com", "facebook.com", "youtube.com",
+    "reddit.com", "vk.com", "threads.net", "bsky.app", "habr.com", "medium.com", "dev.to",
+)
+URL_RE = re.compile(r"https?://[^\s<>\"')\]`]+")
+NOISE_HANDLES = {"@author", "@property", "@media", "@keyframes", "@import", "@supports", "@font-face", "@layer", "@charset", "@context", "@type", "@id"}
+
+
+def classify_url(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    return "profile_url" if any(host == s or host.endswith("." + s) for s in SOCIAL_HOSTS) else "url"
+
+
+def extract_text_urls(text: str, add, skip_host: str = "") -> None:
+    for raw in URL_RE.findall(text):
+        u = raw.rstrip(".,;:!?")
+        host = (urlparse(u).hostname or "").lower().removeprefix("www.")
+        if not host or (skip_host and host == skip_host):
+            continue
+        add(classify_url(u), u, "REGISTERED_WITH" if classify_url(u) == "profile_url" else "MENTIONED_IN")
 
 
 def now() -> str:
@@ -199,6 +223,21 @@ def extract_github_profile(client: httpx.Client, vault_dir: Path, username: str)
             if acc.get("url"):
                 add("profile_url", acc["url"], "REGISTERED_WITH")
 
+    # Profile README repo (<login>/<login>) often holds LinkedIn, Telegram, site, bio links
+    login = u.get("login") or username
+    readme_text = ""
+    rr = client.get(f"https://api.github.com/repos/{login}/{login}/readme", headers={"Accept": "application/vnd.github+json"}, timeout=10)
+    if rr.status_code == 200:
+        try:
+            content = rr.json().get("content", "")
+            readme_text = base64.b64decode(content).decode("utf-8", errors="replace")
+            extract_text_urls(readme_text, add)
+            for item in extract_iocs(readme_text):
+                if item["type"] != "domain":
+                    add(item["type"], item["raw"], "MENTIONED_IN")
+        except Exception as exc:
+            print(f"readme skip: {exc}", file=sys.stderr)
+
     avatar_info = archive_avatar(client, vault_dir, u["avatar_url"], add) if u.get("avatar_url") else {}
     emit("github_profile_api", "found" if pivots else "unknown", "high", {
         "url": u.get("html_url", f"https://github.com/{username}"),
@@ -208,6 +247,7 @@ def extract_github_profile(client: httpx.Client, vault_dir: Path, username: str)
         "company": u.get("company"),
         "blog": u.get("blog"),
         "email": u.get("email"),
+        "readme_found": bool(readme_text),
         "vault_path": vpath,
         "sha256": digest,
         "valid_from": now(),
@@ -360,18 +400,23 @@ def main() -> None:
 
             ext_count = 0
             for href in parser.links:
-                if ext_count >= 15:
+                if ext_count >= 25:
                     break
                 full = urljoin(final_url, href)
                 p = urlparse(full)
                 if p.scheme in {"http", "https"} and p.hostname and p.hostname != base_host:
-                    add("url", full)
+                    add(classify_url(full), full)
                     ext_count += 1
 
-            ioc_src = f"{parser.meta.get('og:description', '')}\n{parser.meta.get('description', '')}\n{body_text[:20000]}"
+            # Also pull plain-text URLs (e.g. inside <pre>/<code>/bio) not wrapped in <a href>
+            ioc_src = f"{parser.meta.get('og:description', '')}\n{parser.meta.get('description', '')}\n{body_text[:25000]}"
+            extract_text_urls(ioc_src, add, skip_host=base_host.removeprefix("www."))
             for item in extract_iocs(ioc_src):
-                if item["type"] != "domain":
-                    add(item["type"], item["raw"])
+                if item["type"] == "domain":
+                    continue
+                if item["type"] == "username" and item["raw"].lower() in NOISE_HANDLES:
+                    continue
+                add(item["type"], item["raw"])
 
             avatar_info = archive_avatar(client, vault_dir, urljoin(final_url, parser.meta["og:image"]), add) if parser.meta.get("og:image") else {}
             emit("page_extract_http", "found" if pivots else "unknown", "medium" if pivots else "low", {
