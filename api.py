@@ -417,7 +417,10 @@ async def image_meta_ocr(node_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Node not found")
     cid = int(row["case_id"])
     meta = json.loads(row["meta_json"]) if row["meta_json"] else {}
-    local_path = Path(meta.get("local_path") or row["value"])
+    snap_root = Path("snapshots").resolve()
+    local_path = Path(meta.get("local_path") or row["value"]).resolve()
+    if not local_path.is_relative_to(snap_root):
+        raise HTTPException(status_code=400, detail="File outside snapshots directory")
     if not local_path.exists():
         raise HTTPException(status_code=404, detail=f"Local file not found: {local_path}")
 

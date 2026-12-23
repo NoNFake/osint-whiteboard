@@ -389,6 +389,7 @@ function resizeEdgesCanvas() {
 resizeEdgesCanvas();
 window.addEventListener("resize", () => { resizeEdgesCanvas(); renderEdges(); updateMinimapViewport(); });
 const status = (m) => { $("statusBar").textContent = m; };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function svgEl(tag, attrs = {}) {
@@ -1057,16 +1058,16 @@ function renderNodesAndTools() {
       if (/^[a-f0-9]{64}\.(png|jpg|jpeg|webp|gif|bin)$/.test(fname)) {
         imgPreview = `<img draggable="false" src="/api/snapshots/${fname}" alt="" style="width:100%;max-height:110px;object-fit:cover;border-radius:4px;margin:4px 0;display:block;border:1px solid var(--line)" loading="lazy" />`;
       }
-      const ph = meta.phash ? `<div class="muted mono" style="font-size:9px">phash: ${meta.phash}</div>` : "";
+      const ph = meta.phash ? `<div class="muted mono" style="font-size:9px">phash: ${esc(meta.phash)}</div>` : "";
       el.innerHTML =
-        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${cl.color}"></span>${cl.name}</div>` : "") +
-        `<div class="node-head"><span class="node-type">${n.type}</span><span class="conf-badge ${conf}">${conf[0].toUpperCase()}</span></div>` +
+        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${esc(cl.color)}"></span>${esc(cl.name)}</div>` : "") +
+        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span class="conf-badge ${esc(conf)}">${esc(conf[0].toUpperCase())}</span></div>` +
         imgPreview + ph;
     } else {
       el.innerHTML =
-        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${cl.color}"></span>${cl.name}</div>` : "") +
-        `<div class="node-head"><span class="node-type">${n.type}</span><span class="conf-badge ${conf}">${conf[0].toUpperCase()}</span></div>` +
-        `<div class="node-val" title="${n.label || n.value}">${n.label || n.value}</div>`;
+        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${esc(cl.color)}"></span>${esc(cl.name)}</div>` : "") +
+        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span class="conf-badge ${esc(conf)}">${esc(conf[0].toUpperCase())}</span></div>` +
+        `<div class="node-val" title="${esc(n.label || n.value)}">${esc(n.label || n.value)}</div>`;
     }
     attachDrag(el, "node", n);
     el.oncontextmenu = (e) => {
@@ -1103,22 +1104,22 @@ function renderNodesAndTools() {
     let parsed = null;
     try { parsed = j.result_json ? JSON.parse(j.result_json) : null; } catch {}
     const pivots = parsed?.pivots || [];
-    const chips = pivots.slice(0, 8).map(p => `<span class="chip" title="${p.value}">${p.type}: ${p.value}</span>`).join("");
+    const chips = pivots.slice(0, 8).map(p => `<span class="chip" title="${esc(p.value)}">${esc(p.type)}: ${esc(p.value)}</span>`).join("");
     const collapsed = collapsedJobs.has(j.id);
     el.innerHTML = `
       <div class="tool-head">
-        <strong>${j.tool}</strong>
-        <span class="badge ${stCls}">${stLbl}</span>
+        <strong>${esc(j.tool)}</strong>
+        <span class="badge ${stCls}">${esc(stLbl)}</span>
       </div>
-      <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Target: ${j.normalized_value} · Found: ${live ? live.found : pivots.length}</div>
+      <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Target: ${esc(j.normalized_value)} · Found: ${live ? live.found : pivots.length}</div>
       <div class="tabs">
         <button data-tab="struct" class="${tab === "struct" ? "active" : ""}">Structured</button>
         <button data-tab="raw" class="${tab === "raw" ? "active" : ""}">Raw JSON</button>
         <button data-fold="1">${collapsed ? "▸" : "▾"}</button>
       </div>
       ${tab === "raw"
-        ? `<div class="raw-box">${(j.result_json || j.error || "{}").slice(0, 3000)}</div>`
-        : (isScan && live ? `<div class="scan-slot"></div>` : (chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${j.error || "no pivots"}</div>`))}`;
+        ? `<div class="raw-box">${esc((j.result_json || j.error || "{}").slice(0, 3000))}</div>`
+        : (isScan && live ? `<div class="scan-slot"></div>` : (chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${esc(j.error || "no pivots")}</div>`))}`;
     if (tab !== "raw" && isScan && live) {
       el.querySelector(".scan-slot").appendChild(live.root);
     }
@@ -1209,8 +1210,8 @@ function renderLayersTree() {
     `<div class="layer-row${selected.has(r.key) ? " selected" : ""}" draggable="true" data-key="${r.key}" data-kind="${r.kind}" data-id="${r.obj.id}" style="padding-left:${4 + r.d * 12}px">` +
       `<span class="layer-chev" data-chev="${r.key}">${r.hasCh ? (r.folded ? "▸" : "▾") : ""}</span>` +
       `<span class="layer-dot${r.kind === "job" ? " job" : ""}" style="background:${r.dot}"></span>` +
-      `<span class="layer-lbl" title="${String(r.lbl).replace(/"/g, "&quot;")}">${r.lbl}</span>` +
-      `<span class="layer-type">${r.tag}</span>` +
+      `<span class="layer-lbl" title="${esc(r.lbl)}">${esc(r.lbl)}</span>` +
+      `<span class="layer-type">${esc(r.tag)}</span>` +
     `</div>`
   ).join("");
 
@@ -1265,7 +1266,7 @@ function renderSideLists() {
   $("clusterList").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
         const cnt = state.nodes.filter(n => n.cluster_id === c.id).length;
-        return `<div class="item"><span class="dot" style="background:${c.color}"></span>${c.name} <span class="muted">${cnt}</span></div>`;
+        return `<div class="item"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)} <span class="muted">${cnt}</span></div>`;
       }).join("")
     : "none";
   $("jobList").innerHTML = jobs.length
@@ -1276,11 +1277,11 @@ function renderSideLists() {
         const lbl = rs === "not_found" ? "MISS" : rs === "rolled_back" ? "BACK" : rs === "unknown" ? "UNK" : rs.toUpperCase();
         return `<div class="job-card" data-focus-job="${j.id}">
           <div class="job-top">
-            <span class="job-name"><span class="job-dot" style="background:${dotCol}"></span>${j.tool} <span class="muted" style="font-weight:400">#${j.id}</span></span>
-            <span class="badge ${bCls}">${lbl}</span>
+            <span class="job-name"><span class="job-dot" style="background:${dotCol}"></span>${esc(j.tool)} <span class="muted" style="font-weight:400">#${j.id}</span></span>
+            <span class="badge ${bCls}">${esc(lbl)}</span>
           </div>
           <div class="job-sub">
-            <span class="job-target" title="${j.normalized_value}">${j.normalized_value}</span>
+            <span class="job-target" title="${esc(j.normalized_value)}">${esc(j.normalized_value)}</span>
             <span class="job-acts">
               ${j.status === "done" ? `<button data-rb="${j.id}" title="Undo nodes created by this job">Rollback</button>` : ""}
               <button data-jdel="${j.id}" title="Delete job card" style="color:var(--err)">×</button>
@@ -1502,7 +1503,6 @@ function openNodeCtx(node, x, y) {
       status("running exiftool & OCR...");
       const res = await api(`/api/nodes/${node.id}/image/meta-ocr`, { method: "POST" });
       status(`meta/ocr pivots: ${res.pivots.length}`);
-      const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
       const rawEntries = Object.entries(res.exif_raw || {});
       const exifHtml = rawEntries.length
         ? `<pre style="max-height:220px;margin:6px 0">${rawEntries.map(([k, v]) => `${esc(k)}: ${esc(v)}`).join("\n")}</pre>`
@@ -1567,7 +1567,7 @@ function openNodeCtx(node, x, y) {
   $("subAddCluster").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
         const cnt = state.nodes.filter(n => n.cluster_id === c.id).length;
-        return `<button class="act" data-cl="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name} <span class="muted" style="float:right">${cnt}</span></button>`;
+        return `<button class="act" data-cl="${c.id}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)} <span class="muted" style="float:right">${cnt}</span></button>`;
       }).join("")
     : `<span class="muted">no clusters</span>`;
   $("subAddCluster").querySelectorAll("button[data-cl]").forEach(b => {
@@ -1682,7 +1682,7 @@ $("actDorksCtx").onclick = async () => {
     ];
     $("dvLinks").innerHTML = qs.map(([label, q]) => {
       const u = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-      return `<div class="item" style="cursor:pointer" data-u="${u}"><strong>${label}</strong><div class="muted">${q}</div></div>`;
+      return `<div class="item" style="cursor:pointer" data-u="${esc(u)}"><strong>${esc(label)}</strong><div class="muted">${esc(q)}</div></div>`;
     }).join("");
     $("dvLinks").querySelectorAll("[data-u]").forEach(el => {
       el.onclick = () => window.open(el.dataset.u, "_blank", "noopener,noreferrer");
@@ -1884,7 +1884,7 @@ $("cBulkIoc").onclick = () => {
   $("bulkPrev").onclick = async () => {
     const res = await api(`/api/cases/${caseId}/import/ioc`, { method: "POST", body: JSON.stringify({ text: $("bulkTxt").value, commit: false }) });
     found = res.items || [];
-    $("bulkOut").innerHTML = found.map((it, i) => `<label style="display:block"><input type="checkbox" data-i="${i}" checked> [${it.type}] ${it.value}</label>`).join("") || '<span class="muted">nothing found</span>';
+    $("bulkOut").innerHTML = found.map((it, i) => `<label style="display:block"><input type="checkbox" data-i="${i}" checked> [${esc(it.type)}] ${esc(it.value)}</label>`).join("") || '<span class="muted">nothing found</span>';
   };
   $("bulkCommit").onclick = async () => {
     const picked = [...$("bulkOut").querySelectorAll("input:checked")].map(el => found[Number(el.dataset.i)]);
@@ -1982,7 +1982,7 @@ $("unknownBtn").onclick = () => {
 };
 $("dorksBtn").onclick = () => {
   const seed = ctxNode ? ctxNode.value : "";
-  openModal(`<strong>Google Dorks</strong><div class="row" style="margin:8px 0"><input id="dorkQ" value="${seed}" style="flex:1" /><button id="dorkGen" class="primary">Build</button></div><div id="dorkOut"></div>`);
+  openModal(`<strong>Google Dorks</strong><div class="row" style="margin:8px 0"><input id="dorkQ" value="${esc(seed)}" style="flex:1" /><button id="dorkGen" class="primary">Build</button></div><div id="dorkOut"></div>`);
   const render = () => {
     const q = $("dorkQ").value.trim(); if (!q) return; const e = encodeURIComponent;
     $("dorkOut").innerHTML = [
@@ -2025,7 +2025,7 @@ $("searchBox").oninput = (e) => {
     (n.type || "").toLowerCase().includes(q)
   ).slice(0, 12);
   $("searchResults").innerHTML = searchMatches.length
-    ? searchMatches.map(n => `<div class="search-hit" data-fid="${n.id}"><span class="muted">[${n.type}]</span> ${n.label || n.value}</div>`).join("")
+    ? searchMatches.map(n => `<div class="search-hit" data-fid="${n.id}"><span class="muted">[${esc(n.type)}]</span> ${esc(n.label || n.value)}</div>`).join("")
     : `<div class="muted" style="padding:2px 4px">no matches</div>`;
   $("searchResults").querySelectorAll(".search-hit").forEach(el => {
     el.onclick = () => focusNode(Number(el.dataset.fid));
@@ -2074,10 +2074,10 @@ async function loadCases() {
   if (!caseId || !cases.some(c => c.id === caseId)) caseId = cases[0].id;
   $("caseList").innerHTML = cases.map(c =>
     `<div class="case-item ${c.id === caseId ? "active" : ""}" data-cid="${c.id}">
-      <span class="case-lbl" title="#${c.id} ${c.name}">${c.pinned ? "★ " : ""}<span class="muted">#${c.id}</span> ${c.name}</span>
+      <span class="case-lbl" title="#${c.id} ${esc(c.name)}">${c.pinned ? "★ " : ""}<span class="muted">#${c.id}</span> ${esc(c.name)}</span>
       <span class="case-acts">
         <button class="mini-btn ${c.pinned ? "pinned" : ""}" data-pin="${c.id}" data-val="${c.pinned ? 0 : 1}" title="${c.pinned ? "Unpin" : "Pin"}">${c.pinned ? "★" : "☆"}</button>
-        <button class="mini-btn" data-cdel="${c.id}" data-cname="${c.name}" title="Delete case">×</button>
+        <button class="mini-btn" data-cdel="${c.id}" data-cname="${esc(c.name)}" title="Delete case">×</button>
       </span>
     </div>`
   ).join("");
