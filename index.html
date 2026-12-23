@@ -921,7 +921,12 @@ function renderNodesAndTools() {
         `<div class="node-val" title="${n.label || n.value}">${n.label || n.value}</div>`;
     }
     attachDrag(el, "node", n);
-    el.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openNodeCtx(n, e.clientX, e.clientY); };
+    el.oncontextmenu = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const k = `node:${n.id}`;
+      if (!selected.has(k)) { selected.clear(); selected.add(k); applySelectionClasses(); }
+      openNodeCtx(n, e.clientX, e.clientY);
+    };
     el.onclick = async (e) => {
       if (mode === "connect") {
         e.stopPropagation();
@@ -1211,13 +1216,21 @@ viewport.oncontextmenu = (e) => {
 };
 
 // ---------- Node & Canvas Context Menus ----------
+function selectedNodeIds(fallbackNode) {
+  const ids = [...selected].filter(k => k.startsWith("node:")).map(k => Number(k.split(":")[1]));
+  return ids.length ? ids : (fallbackNode ? [fallbackNode.id] : []);
+}
+
 function openNodeCtx(node, x, y) {
   hideMenus();
   ctxNode = node;
   document.querySelectorAll("#nodeCtx .sub").forEach(s => s.classList.remove("open"));
-  const compat = tools.filter(t => (t.accepts || []).includes(node.type));
-  const doneTools = new Set(jobs.filter(j => j.node_id === node.id && j.status === "done").map(j => j.tool));
-  if (node.type === "image") {
+  const targetIds = selectedNodeIds(node);
+  const targetNodes = targetIds.map(id => state.nodes.find(n => n.id === id)).filter(Boolean);
+  const isBulk = targetNodes.length > 1;
+  const typeSet = new Set(targetNodes.map(n => n.type));
+  const compat = tools.filter(t => (t.accepts || []).some(a => typeSet.has(a)));
+  if (!isBulk && node.type === "image") {
     $("subCheck").innerHTML =
       `<button class="act" id="imgSimilarBtn">Find similar in DB</button>` +
       `<button class="act" id="imgReverseBtn">Reverse image search</button>` +
@@ -1248,28 +1261,38 @@ function openNodeCtx(node, x, y) {
       await loadCase();
     };
   } else {
-    const matrixBtn = node.type === "username"
+    const uNode = node.type === "username" ? node : targetNodes.find(n => n.type === "username");
+    const matrixBtn = uNode
       ? `<button class="act" id="runMatrixScanBtn" style="color:#fafafa;font-weight:600">Matrix scan (curl_cffi)</button><div class="sep"></div>`
       : "";
     $("subCheck").innerHTML = matrixBtn + (compat.length
       ? compat.map(t => {
+          const matching = targetNodes.filter(n => (t.accepts || []).includes(n.type));
           const noKey = t.configured === false;
-          const ran = doneTools.has(t.name);
-          const isDup = node.type === "username" && t.name === "maigret";
+          const ran = matching.length > 0 && matching.every(n => jobs.some(j => j.node_id === n.id && j.tool === t.name && j.status === "done"));
+          const isDup = t.name === "maigret" && matching.every(n => n.type === "username");
+          const cntTag = isBulk ? ` <span class="muted">(${matching.length})</span>` : "";
           const tag = noKey ? ' <span class="muted">(no key)</span>' : isDup ? ' <span class="muted">(dup)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
-          return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran || isDup ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
-        }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
-      : `<span class="muted">no tool for ${node.type}</span>`);
-    if ($("runMatrixScanBtn")) {
-      $("runMatrixScanBtn").onclick = () => { hideMenus(); startMatrixScan(node); };
+          return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran || isDup ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${cntTag}${tag}</label>`;
+        }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">${isBulk ? `Run on ${targetNodes.length} nodes` : "Run selected"}</button>`
+      : `<span class="muted">no tool for ${[...typeSet].join(", ")}</span>`);
+    if ($("runMatrixScanBtn") && uNode) {
+      $("runMatrixScanBtn").onclick = () => { hideMenus(); startMatrixScan(uNode); };
     }
     if ($("runChecksBtn")) {
       $("runChecksBtn").onclick = async () => {
         const chosen = [...$("subCheck").querySelectorAll("input:checked")].map(i => i.value);
         hideMenus();
-        for (const tool of chosen) {
-          status(`running ${tool}...`);
-          await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: node.id, tool, type: node.type, value: node.value }) });
+        let count = 0;
+        for (const toolName of chosen) {
+          const toolObj = tools.find(t => t.name === toolName);
+          const accepts = toolObj?.accepts || [];
+          for (const tn of targetNodes) {
+            if (!accepts.includes(tn.type)) continue;
+            count++;
+            status(`running ${toolName} (${count})...`);
+            await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: tn.id, tool: toolName, type: tn.type, value: tn.value }) });
+          }
         }
         await loadCase();
       };
@@ -1277,7 +1300,7 @@ function openNodeCtx(node, x, y) {
   }
   $("urlQuick").style.display = (node.type === "profile_url" || node.type === "url") ? "block" : "none";
   $("nameQuick").style.display = (node.type === "display_name" || node.type === "person") ? "block" : "none";
-  $("actRemoveCluster").style.display = node.cluster_id ? "block" : "none";
+  $("actRemoveCluster").style.display = targetNodes.some(n => n.cluster_id) ? "block" : "none";
   $("subAddCluster").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
         const cnt = state.nodes.filter(n => n.cluster_id === c.id).length;
@@ -1286,15 +1309,19 @@ function openNodeCtx(node, x, y) {
     : `<span class="muted">no clusters</span>`;
   $("subAddCluster").querySelectorAll("button[data-cl]").forEach(b => {
     b.onclick = async () => {
-      await api(`/api/nodes/${node.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: Number(b.dataset.cl) }) });
-      hideMenus(); await loadCase();
+      const ids = selectedNodeIds(node);
+      hideMenus();
+      for (const id of ids) await api(`/api/nodes/${id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: Number(b.dataset.cl) }) });
+      await loadCase();
     };
   });
   $("subType").innerHTML = ENTITY_TYPES.map(t => `<button class="act" data-nt="${t}">${t}</button>`).join("");
   $("subType").querySelectorAll("button[data-nt]").forEach(b => {
     b.onclick = async () => {
-      await api(`/api/nodes/${node.id}/type`, { method: "PATCH", body: JSON.stringify({ type: b.dataset.nt }) });
-      hideMenus(); await loadCase();
+      const ids = selectedNodeIds(node);
+      hideMenus();
+      for (const id of ids) await api(`/api/nodes/${id}/type`, { method: "PATCH", body: JSON.stringify({ type: b.dataset.nt }) });
+      await loadCase();
     };
   });
   const m = $("nodeCtx");
@@ -1466,20 +1493,25 @@ $("actSource").onclick = async () => {
 };
 $("subConf").querySelectorAll("button[data-conf]").forEach(b => {
   b.onclick = async () => {
-    await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ confidence: b.dataset.conf }) });
-    hideMenus(); await loadCase();
+    const ids = selectedNodeIds(ctxNode);
+    hideMenus();
+    for (const id of ids) await api(`/api/nodes/${id}`, { method: "PATCH", body: JSON.stringify({ confidence: b.dataset.conf }) });
+    await loadCase();
   };
 });
 $("clCreateBtn").onclick = async () => {
   const name = $("clName").value.trim();
   if (!name) return;
+  const ids = selectedNodeIds(ctxNode);
   const cl = await api(`/api/cases/${caseId}/clusters`, { method: "POST", body: JSON.stringify({ name, color: $("clColor").value }) });
-  await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: cl.id }) });
+  for (const id of ids) await api(`/api/nodes/${id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: cl.id }) });
   $("clName").value = ""; hideMenus(); await loadCase();
 };
 $("actRemoveCluster").onclick = async () => {
-  await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ clear_cluster: true }) });
-  hideMenus(); await loadCase();
+  const ids = selectedNodeIds(ctxNode);
+  hideMenus();
+  for (const id of ids) await api(`/api/nodes/${id}`, { method: "PATCH", body: JSON.stringify({ clear_cluster: true }) });
+  await loadCase();
 };
 async function deleteNodesWithUndo(nodeIds) {
   if (!nodeIds.length) return;
@@ -1525,8 +1557,11 @@ async function undoLastDelete() {
 }
 
 $("actDelete").onclick = async () => {
-  await deleteNodesWithUndo([ctxNode.id]);
-  hideMenus(); await loadCase();
+  const ids = selectedNodeIds(ctxNode);
+  selected.clear();
+  hideMenus();
+  await deleteNodesWithUndo(ids);
+  await loadCase();
 };
 $("jToggleFold").onclick = () => {
   if (!ctxJob) return;
