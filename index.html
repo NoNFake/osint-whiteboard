@@ -1474,6 +1474,25 @@ function openNodeCtx(node, x, y) {
       status("running exiftool & OCR...");
       const res = await api(`/api/nodes/${node.id}/image/meta-ocr`, { method: "POST" });
       status(`meta/ocr pivots: ${res.pivots.length}`);
+      const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const rawEntries = Object.entries(res.exif_raw || {});
+      const exifHtml = rawEntries.length
+        ? `<pre style="max-height:220px;margin:6px 0">${rawEntries.map(([k, v]) => `${esc(k)}: ${esc(v)}`).join("\n")}</pre>`
+        : `<div class="muted" style="margin:6px 0">no EXIF tags found</div>`;
+      const ocrHtml = res.ocr_text
+        ? `<pre style="max-height:140px;margin:6px 0">${esc(res.ocr_text)}</pre>`
+        : `<div class="muted" style="margin:6px 0">no text detected</div>`;
+      const pivHtml = (res.pivots || []).length
+        ? `<div class="muted" style="margin:4px 0">Added pivots: ${res.pivots.map(p => `${esc(p.type)}: ${esc(p.value)}`).join(" · ")}</div>`
+        : `<div class="muted" style="margin:4px 0">Added pivots: 0</div>`;
+      openModal(
+        `<strong>Metadata &amp; OCR</strong>` +
+        `<div class="muted" style="margin:6px 0;font-size:10px">exiftool: ${res.exiftool_available ? "OK" : "missing"} · tesseract: ${res.tesseract_available ? "OK" : "missing"}</div>` +
+        pivHtml +
+        `<h4 style="margin-top:8px">EXIF (${rawEntries.length})</h4>${exifHtml}` +
+        `<h4 style="margin-top:8px">OCR</h4>${ocrHtml}` +
+        `<div class="row" style="justify-content:flex-end;margin-bottom:0"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>`
+      );
       await loadCase();
     };
   } else {
