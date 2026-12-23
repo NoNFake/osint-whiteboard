@@ -169,6 +169,15 @@
     .scan-embed .sw-cat { display:flex; justify-content:space-between; gap:8px; white-space:pre; }
     .scan-embed canvas { display:block; cursor:crosshair; margin:4px 0 6px; image-rendering:pixelated; }
     #scanTip { position:fixed; display:none; pointer-events:none; z-index:70; background:#18181b; border:1px solid #52525b; padding:3px 6px; border-radius:3px; font-size:10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#fafafa; }
+    #perfHud {
+      position:fixed; top:44px; right:56px; width:246px; z-index:65; display:none;
+      background:rgba(10,10,12,.92); border:1px solid #3f3f46; border-radius:6px;
+      padding:8px 10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px;
+      color:#e4e4e7; box-shadow:0 8px 24px rgba(0,0,0,.55); pointer-events:auto;
+    }
+    #perfHud.open { display:block; }
+    #perfHud .ph-row { display:flex; justify-content:space-between; margin-bottom:2px; }
+    #perfHud canvas { display:block; width:100%; height:44px; background:#111114; border:1px solid #27272a; border-radius:3px; margin:5px 0; }
     pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0b0d; border:1px solid var(--line); padding:8px; font-size:11px; }
   </style>
 </head>
@@ -219,6 +228,18 @@
 
   <div id="minimap" title="Click or drag to navigate"><svg id="minimapSvg"></svg></div>
   <div id="scanTip"></div>
+  <div id="perfHud">
+    <div class="ph-row"><strong>PERF DEBUG</strong><span id="phFps" style="color:#4ade80">-- FPS</span></div>
+    <canvas id="phCanvas" width="224" height="44"></canvas>
+    <div class="ph-row"><span class="muted">frame ms</span><span id="phFrame">-</span></div>
+    <div class="ph-row"><span class="muted">heap mem</span><span id="phMem">-</span></div>
+    <div class="ph-row"><span class="muted">DOM / paths</span><span id="phDom">-</span></div>
+    <div class="ph-row"><span class="muted">nodes / jobs</span><span id="phGraph">-</span></div>
+    <div class="ph-row"><span class="muted">renderNodes</span><span id="phRN">-</span></div>
+    <div class="ph-row"><span class="muted">renderEdges</span><span id="phRE">-</span></div>
+    <div class="ph-row"><span class="muted">minimap / api</span><span id="phMM">-</span></div>
+    <div class="ph-row" style="margin-top:4px"><span class="muted">F2 / Ctrl+Shift+D</span><button id="phClose" style="padding:0 5px;font-size:9px">×</button></div>
+  </div>
 
   <div id="pencilPalette">
     <button class="swatch active" data-col="#ef4444" style="background:#ef4444"></button>
@@ -350,6 +371,7 @@ function applyTransform() {
 
 let minimapBounds = { minX: 0, minY: 0, scale: 1, padX: 0, padY: 0 };
 function renderMinimap() {
+  const _tm = performance.now();
   const svg = $("minimapSvg");
   if (!svg) return;
   const mw = 190, mh = 124;
@@ -373,6 +395,7 @@ function renderMinimap() {
   const vwx = (-vx) / vz, vwy = (-vy) / vz, vww = window.innerWidth / vz, vwh = window.innerHeight / vz;
   const vpRect = `<rect x="${padX + (vwx - minX) * scale}" y="${padY + (vwy - minY) * scale}" width="${vww * scale}" height="${vwh * scale}" fill="rgba(99,102,241,0.12)" stroke="#6366f1" stroke-width="1"/>`;
   svg.innerHTML = rects + vpRect;
+  perfStats.mm = performance.now() - _tm;
 }
 
 function panFromMinimap(ev) {
@@ -627,27 +650,25 @@ function getJobBox(id) {
 }
 
 function smartCurve(a, b) {
-  // Pick the shortest pair among the 4 mid-side anchors (never loops through bottom when a side is closer)
-  const anchors = (r) => [
-    { x: r.x + r.w, y: r.y + r.h / 2, nx: 1, ny: 0 },  // right
-    { x: r.x, y: r.y + r.h / 2, nx: -1, ny: 0 },       // left
-    { x: r.x + r.w / 2, y: r.y + r.h, nx: 0, ny: 1 },  // bottom
-    { x: r.x + r.w / 2, y: r.y, nx: 0, ny: -1 },       // top
-  ];
-  const aa = anchors(a), bb = anchors(b);
-  let best = null, bestD = Infinity;
-  for (const p1 of aa) {
-    for (const p2 of bb) {
-      const d = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      if (d < bestD) { bestD = d; best = [p1, p2]; }
-    }
+  // Always exit horizontally when cards sit in different columns (prevents arrows piercing vertically through sibling cards)
+  const horzOverlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 20;
+  if (horzOverlap) {
+    const down = b.y >= a.y;
+    const x1 = a.x + a.w / 2, y1 = down ? a.y + a.h : a.y;
+    const x2 = b.x + b.w / 2, y2 = down ? b.y : b.y + b.h;
+    const cy = Math.max(28, Math.abs(y2 - y1) * 0.45) * (down ? 1 : -1);
+    return `M ${x1} ${y1} C ${x1} ${y1 + cy}, ${x2} ${y2 - cy}, ${x2} ${y2}`;
   }
-  const [p1, p2] = best;
-  const k = Math.max(36, Math.min(140, bestD * 0.42));
-  return `M ${p1.x} ${p1.y} C ${p1.x + p1.nx * k} ${p1.y + p1.ny * k}, ${p2.x + p2.nx * k} ${p2.y + p2.ny * k}, ${p2.x} ${p2.y}`;
+  const right = (b.x + b.w / 2) >= (a.x + a.w / 2);
+  const x1 = right ? a.x + a.w : a.x, y1 = a.y + a.h / 2;
+  const x2 = right ? b.x : b.x + b.w, y2 = b.y + b.h / 2;
+  const k = Math.max(44, Math.min(180, Math.abs(x2 - x1) * 0.46)) * (right ? 1 : -1);
+  return `M ${x1} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2} ${y2}`;
 }
 
+const perfStats = { rn: 0, re: 0, mm: 0, api: 0 };
 function renderEdges() {
+  const _t0 = performance.now();
   edgesSvg.innerHTML = `<defs>
     <marker id="wbArr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
       <path d="M0,0.5 L6,3.5 L0,6.5" fill="none" stroke="#52525b" stroke-width="1.2"/>
@@ -705,6 +726,7 @@ function renderEdges() {
       "marker-end": hi || e.edge_type === "same_avatar" ? "url(#wbArrHi)" : "url(#wbArr)",
     }));
   }
+  perfStats.re = performance.now() - _t0;
 }
 
 function renderDrawings() {
@@ -892,7 +914,9 @@ function renderNodesAndTools() {
 }
 
 function renderAll() {
+  const _tn = performance.now();
   renderNodesAndTools();
+  perfStats.rn = performance.now() - _tn;
   renderEdges();
   renderDrawings();
   renderSideLists();
@@ -1677,8 +1701,10 @@ async function loadCases() {
 
 async function loadCase() {
   if (!caseId) return;
+  const _ta = performance.now();
   state = await api(`/api/cases/${caseId}/graph`);
   jobs = await api(`/api/cases/${caseId}/jobs`);
+  perfStats.api = performance.now() - _ta;
   autoLayout(false);
   renderAll();
   status(`${state.nodes.length} nodes · ${jobs.length} jobs`);
@@ -1822,8 +1848,62 @@ function startMatrixScan(node) {
   es.onerror = () => { es.close(); clearInterval(timer); elState.textContent = "STOPPED"; };
 }
 
+// ---------- Live Perf / Debug HUD (OSINT_DEBUG=1, ?debug=1, F2, Ctrl+Shift+D) ----------
+let perfOn = false, perfRaf = 0, perfFrames = [];
+function togglePerfHud(forceState) {
+  perfOn = typeof forceState === "boolean" ? forceState : !perfOn;
+  $("perfHud").classList.toggle("open", perfOn);
+  if (perfOn && !perfRaf) {
+    let last = performance.now(), lastTxt = 0;
+    const pCanvas = $("phCanvas"), pCtx = pCanvas.getContext("2d");
+    const loop = (now) => {
+      if (!perfOn) { perfRaf = 0; return; }
+      const dt = now - last; last = now;
+      perfFrames.push(dt); if (perfFrames.length > 112) perfFrames.shift();
+      // Draw frame-time sparkline (green <16.7ms, amber <33ms, red >33ms)
+      pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+      perfFrames.forEach((ft, i) => {
+        const h = Math.min(42, Math.max(2, (ft / 50) * 42));
+        pCtx.fillStyle = ft <= 17 ? "#4ade80" : ft <= 33 ? "#fbbf24" : "#f87171";
+        pCtx.fillRect(i * 2, 44 - h, 1.5, h);
+      });
+      if (now - lastTxt > 250) {
+        lastTxt = now;
+        const avg = perfFrames.reduce((a, b) => a + b, 0) / Math.max(1, perfFrames.length);
+        const fps = Math.round(1000 / Math.max(1, avg));
+        $("phFps").textContent = `${fps} FPS`;
+        $("phFps").style.color = fps >= 50 ? "#4ade80" : fps >= 30 ? "#fbbf24" : "#f87171";
+        const mx = Math.max(...perfFrames).toFixed(1);
+        $("phFrame").textContent = `avg ${avg.toFixed(1)} / max ${mx} ms`;
+        if (performance.memory) {
+          const used = (performance.memory.usedJSHeapSize / 1048576).toFixed(1);
+          const lim = (performance.memory.jsHeapSizeLimit / 1048576).toFixed(0);
+          $("phMem").textContent = `${used} / ${lim} MB`;
+        } else {
+          $("phMem").textContent = "n/a (Chromium only)";
+        }
+        $("phDom").textContent = `${document.getElementsByTagName("*").length} / ${edgesSvg.children.length}`;
+        $("phGraph").textContent = `${state.nodes.length}n / ${jobs.length}j · z=${vz.toFixed(2)}`;
+        $("phRN").textContent = `${perfStats.rn.toFixed(1)} ms`;
+        $("phRE").textContent = `${perfStats.re.toFixed(1)} ms`;
+        $("phMM").textContent = `${perfStats.mm.toFixed(1)} / ${perfStats.api.toFixed(0)} ms`;
+      }
+      perfRaf = requestAnimationFrame(loop);
+    };
+    perfRaf = requestAnimationFrame(loop);
+  }
+}
+$("phClose").onclick = () => togglePerfHud(false);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "F2" || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "d")) {
+    e.preventDefault(); togglePerfHud();
+  }
+});
+
 (async () => {
   tools = await api("/api/tools");
+  const cfg = await api("/api/config").catch(() => ({ debug: false }));
+  if (cfg.debug || new URLSearchParams(location.search).get("debug") === "1") togglePerfHud(true);
   await loadCases();
   const es = new EventSource("/api/events");
   es.onmessage = () => loadCase();
