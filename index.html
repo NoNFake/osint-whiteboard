@@ -51,20 +51,19 @@
     .node-card {
       position:absolute; min-width:176px; max-width:256px; background:var(--card);
       border:1px solid var(--line); border-radius:8px; padding:8px 10px;
-      user-select:none; cursor:grab; transition:border-color .1s, box-shadow .1s;
-      box-shadow:0 4px 16px rgba(0,0,0,.35);
+      user-select:none; cursor:grab;
     }
     .node-card:hover { border-color:var(--line2); }
-    .node-card.selected, .tool-card.selected { border-color:#6c8cd5 !important; box-shadow:0 0 0 2px #6c8cd5, 0 0 18px rgba(108,140,213,.45) !important; z-index:10; }
+    .node-card.selected, .tool-card.selected { border-color:#6c8cd5 !important; outline:2px solid rgba(108,140,213,.7); outline-offset:-1px; z-index:10; }
     .node-card img { -webkit-user-drag:none; user-select:none; pointer-events:none; }
-    .node-card, .tool-card { contain:layout style; }
+    .node-card, .tool-card { contain:layout style paint; content-visibility:auto; }
     #world.dragging .node-card { transition:none; }
     /* Level-of-Detail (LOD): debounced after zoom stops; zero mid-scroll style churn */
     #world.lod-low .node-head, #world.lod-low .cluster-pill, #world.lod-low .chips, #world.lod-low .raw-box, #world.lod-low .tabs, #world.lod-low .node-card img, #world.lod-low .scan-embed { visibility:hidden; }
     .node-card.note { background:rgba(24,24,27,.78); border-style:dashed; color:#d4d4d8; min-width:140px; }
-    .node-card.conf-high { border-color:rgba(74,222,128,.38); background:rgba(20,32,25,.92); box-shadow:0 0 0 1px rgba(74,222,128,.12), 0 4px 16px rgba(0,0,0,.35); }
+    .node-card.conf-high { border-color:rgba(74,222,128,.55); background:#142019; }
     .node-card.conf-medium { border-color:var(--line); }
-    .node-card.conf-low { border-color:rgba(251,191,36,.38); background:rgba(33,28,18,.92); box-shadow:0 0 0 1px rgba(251,191,36,.12), 0 4px 16px rgba(0,0,0,.35); }
+    .node-card.conf-low { border-color:rgba(251,191,36,.55); background:#211c12; }
     .node-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px; }
     .node-type { font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
     .node-val { font-size:12px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -1054,7 +1053,7 @@ viewport.addEventListener("wheel", (e) => {
   markPerf("wheel_zoom");
   cancelAnimationFrame(camAnim);
   const factor = Math.max(0.75, Math.min(1.32, Math.exp(-e.deltaY * 0.0022)));
-  const nz = Math.max(0.08, Math.min(3.0, tvz * factor));
+  const nz = Math.max(0.08, Math.min(2.0, tvz * factor));
   tvx = e.clientX - (e.clientX - tvx) * (nz / tvz);
   tvy = e.clientY - (e.clientY - tvy) * (nz / tvz);
   tvz = nz;
