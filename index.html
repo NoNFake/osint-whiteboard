@@ -723,17 +723,23 @@ function autoLayout(force = false, onlyMissing = false) {
     x < r.x + r.w + PAD && x + w + PAD > r.x && y < r.y + r.h + PAD && y + h + PAD > r.y
   );
   const findFreeSlot = (prefX, prefY, w, h, minX) => {
-    let x = Math.max(minX, prefX), y = prefY;
-    if (!hitsAny(x, y, w, h)) return { x, y };
-    for (let step = 1; step <= 40; step++) {
+    const x = Math.max(minX, prefX);
+    if (!hitsAny(x, prefY, w, h)) return { x, y: prefY };
+    // Try tight vertical band right beside parent first
+    for (let step = 1; step <= 3; step++) {
       const dy = step * (h + GAP_Y);
       if (!hitsAny(x, prefY + dy, w, h)) return { x, y: prefY + dy };
       if (!hitsAny(x, prefY - dy, w, h)) return { x, y: prefY - dy };
     }
-    // Fall back to stepping right into clean space
-    for (let col = 1; col <= 20; col++) {
+    // Prefer shifting RIGHT into clean open space instead of shooting far up/down
+    for (let col = 1; col <= 16; col++) {
       const tx = x + col * (w + GAP_X);
       if (!hitsAny(tx, prefY, w, h)) return { x: tx, y: prefY };
+      for (let step = 1; step <= 3; step++) {
+        const dy = step * (h + GAP_Y);
+        if (!hitsAny(tx, prefY + dy, w, h)) return { x: tx, y: prefY + dy };
+        if (!hitsAny(tx, prefY - dy, w, h)) return { x: tx, y: prefY - dy };
+      }
     }
     return { x, y: prefY };
   };
@@ -772,8 +778,9 @@ function autoLayout(force = false, onlyMissing = false) {
       const pk = parentOf.get(it.key);
       const pBox = pk ? placedBox.get(pk) : null;
       const minX = pBox ? pBox.x + pBox.w + GAP_X : 40;
+      const prefY = pBox ? pBox.y : y;
       if (!fixedKeys.has(it.key)) {
-        const slot = findFreeSlot(Math.max(colX, minX), y, it.sz.w, it.sz.h, minX);
+        const slot = findFreeSlot(Math.max(colX, minX), prefY, it.sz.w, it.sz.h, minX);
         it.obj.x = slot.x;
         it.obj.y = slot.y;
         it.obj.pinned = 0;

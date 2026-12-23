@@ -207,6 +207,83 @@ def make_pivot_adder():
     return pivots, add
 
 
+def extract_twitch_profile(client: httpx.Client, vault_dir: Path, login: str) -> bool:
+    slug = login.strip().lstrip("@").lower()
+    if not slug:
+        return False
+    r = client.get(f"https://api.ivr.fi/v2/twitch/user?login={quote(slug)}", timeout=12)
+    if r.status_code != 200:
+        return False
+    try:
+        rows = r.json()
+    except Exception:
+        return False
+    if not isinstance(rows, list) or not rows:
+        emit("twitch_ivr_api", "not_found", "high", {"url": str(r.url), "http_status": 200})
+        return True
+    u = rows[0]
+    digest, vpath = save_vault(vault_dir, r.content)
+    pivots, add = make_pivot_adder()
+
+    if u.get("displayName"):
+        add("display_name", u["displayName"], "REGISTERED_WITH")
+    if u.get("bio"):
+        extract_text_urls(u["bio"], add, skip_host="twitch.tv")
+        for item in extract_iocs(u["bio"]):
+            if item["type"] != "domain":
+                add(item["type"], item["raw"], "MENTIONED_IN")
+
+    # Socials/panels if returned by ivr.fi
+    for key in ("social", "socials", "links"):
+        raw_soc = u.get(key)
+        if isinstance(raw_soc, dict):
+            for sv in raw_soc.values():
+                if isinstance(sv, str) and sv.startswith("http"):
+                    add(classify_url(sv), sv, "REGISTERED_WITH")
+        elif isinstance(raw_soc, list):
+            for sv in raw_soc:
+                if isinstance(sv, str) and sv.startswith("http"):
+                    add(classify_url(sv), sv, "REGISTERED_WITH")
+                elif isinstance(sv, dict) and str(sv.get("url", "")).startswith("http"):
+                    add(classify_url(sv["url"]), sv["url"], "REGISTERED_WITH")
+
+    # Archive real custom avatar (skip Twitch default placeholder avatars)
+    avatar_info: dict = {}
+    logo = u.get("logo") or ""
+    if logo and "user-default-pictures" not in logo:
+        avatar_info = archive_avatar(client, vault_dir, logo, add)
+
+    # Useful passive Twitch OSINT lookup links
+    add("url", f"https://twitchtracker.com/{slug}", "MENTIONED_IN")
+    add("url", f"https://sullygnome.com/channel/{slug}", "MENTIONED_IN")
+    add("url", f"https://streamscharts.com/channels/{slug}", "MENTIONED_IN")
+    add("url", f"https://api.ivr.fi/v2/twitch/user?login={slug}", "MENTIONED_IN")
+
+    roles = u.get("roles") or {}
+    emit("twitch_ivr_api", "found", "high", {
+        "url": f"https://www.twitch.tv/{slug}",
+        "api_url": str(r.url),
+        "twitch_id": u.get("id"),
+        "login": u.get("login"),
+        "display_name": u.get("displayName"),
+        "bio": u.get("bio"),
+        "followers": u.get("followers"),
+        "banned": u.get("banned"),
+        "ban_reason": u.get("banReason"),
+        "created_at": u.get("createdAt"),
+        "updated_at": u.get("updatedAt"),
+        "is_affiliate": bool(roles.get("isAffiliate")),
+        "is_partner": bool(roles.get("isPartner")),
+        "is_staff": bool(roles.get("isStaff")),
+        "vault_path": vpath,
+        "sha256": digest,
+        "valid_from": u.get("createdAt") or now(),
+        "valid_to": None,
+        **avatar_info,
+    }, pivots[:50])
+    return True
+
+
 def extract_github_profile(client: httpx.Client, vault_dir: Path, username: str) -> bool:
     r = client.get(f"https://api.github.com/users/{username}", headers={"Accept": "application/vnd.github+json"}, timeout=12)
     if r.status_code == 404:
@@ -404,6 +481,9 @@ def main() -> None:
             if host == "leetcode.com" and path_parts:
                 lc_user = path_parts[1] if path_parts[0] == "u" and len(path_parts) > 1 else path_parts[0]
                 if extract_leetcode_profile(client, vault_dir, lc_user):
+                    return
+            if host == "twitch.tv" and len(path_parts) == 1:
+                if extract_twitch_profile(client, vault_dir, path_parts[0]):
                     return
             # LinkedIn requires login/anti-bot verification — never bypass; return legitimate manual/archive links
             if host == "linkedin.com":
