@@ -581,7 +581,25 @@ function autoLayout(force = false) {
       for (const ch of expandedKids) {
         childY = placeNode(ch, baseChildX, childY);
       }
-      jobY = Math.max(childY, maxLeafY, (j.y ?? jobY) + jsz.h + GAP_Y);
+      // Vertically center the Tool Card against its children fan (up + down symmetry)
+      if ((force || !j.pinned) && children.length) {
+        const minCY = Math.min(...children.map(c => c.y ?? jobY));
+        const maxCY = Math.max(...children.map(c => (c.y ?? jobY) + nodeSize(c.id).h));
+        j.y = Math.round((minCY + maxCY) / 2 - jsz.h / 2);
+        const existing = toSave.find(p => p.kind === "job" && p.id === j.id);
+        if (existing) existing.y = j.y;
+        else toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
+      }
+      jobY = Math.max(childY, (j.y ?? jobY) + jsz.h + GAP_Y);
+    }
+    // Vertically center the parent node against its Tool Cards
+    if ((force || !node.pinned) && myJobs.length) {
+      const minJY = Math.min(...myJobs.map(j => j.y ?? y));
+      const maxJY = Math.max(...myJobs.map(j => (j.y ?? y) + jobSize(j.id).h));
+      node.y = Math.round((minJY + maxJY) / 2 - sz.h / 2);
+      const existing = toSave.find(p => p.kind === "node" && p.id === node.id);
+      if (existing) existing.y = node.y;
+      else toSave.push({ kind: "node", id: node.id, x: node.x, y: node.y, pinned: false });
     }
     return Math.max((node.y ?? y) + sz.h + GAP_Y, jobY);
   }
