@@ -63,14 +63,14 @@ core/
   runner.py            Sandboxed tool plugin runner
   sse.py               Batched SSE event bus with graceful shutdown
   username_scan.py     curl_cffi + WhatsMyName async scanner
-tools/                 22 OSINT plugins (manifest.json + run.py)
+tools/                 20 OSINT plugins (manifest.json + run.py)
 clipper/bookmarklet.js 1-click browser page clipper
 tests/stress_1000.py   1,200-node / 1,500-edge SQLite & SSE stress test
 ```
 
 ## Included Tools (`tools/`)
 
-- **Pure OSINT / Passive:** `page_extract`, `whois_dns`, `urlscan`, `wayback`, `tg_web`, `vk_open`, `github_commits`, `ghunt_gravatar`, `holehe`, `maigret`, `phone_offline`, `email_headers`, `exif_docs`, `media_local`, `face_links`, `local_dumps`, `crypto_trace`, `registries_open`
+- **Pure OSINT / Passive:** `page_extract`, `whois_dns`, `urlscan`, `wayback`, `tg_web`, `vk_open`, `github_commits`, `ghunt_gravatar`, `holehe`, `maigret`, `phone_offline`, `email_headers`, `exif_docs`, `media_local`, `local_dumps`, `crypto_trace`
 - **BYOK:** `shodan`, `censys`, `leaks_byok`, `tgstat`
 
 ## Tests & Checks
