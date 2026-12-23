@@ -538,18 +538,16 @@ function visibleToolJobs() {
   return jobs.filter(j => j.node_id && j.status !== "rolled_back");
 }
 
-function autoLayout(force = false) {
+function autoLayout(force = false, onlyMissing = false) {
   const toolJobs = visibleToolJobs();
   const jobById = new Map(toolJobs.map(j => [j.id, j]));
   const nodeById = new Map(state.nodes.map(n => [n.id, n]));
   const toSave = [];
-  if (force) {
-    const prev = [
-      ...state.nodes.filter(n => n.x != null && n.y != null).map(n => ({ kind: "node", id: n.id, x: n.x, y: n.y, pinned: !!n.pinned })),
-      ...toolJobs.filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
-    ];
-    if (prev.length) undoStack.push({ type: "move", caseId, items: prev });
-  }
+  const prev = [
+    ...state.nodes.filter(n => n.x != null && n.y != null).map(n => ({ kind: "node", id: n.id, x: n.x, y: n.y, pinned: !!n.pinned })),
+    ...toolJobs.filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
+  ];
+  if (force && prev.length) undoStack.push({ type: "move", caseId, items: prev });
   const GAP_X = 96, GAP_Y = 20;
 
   const confRank = (n) => {
@@ -646,13 +644,12 @@ function autoLayout(force = false) {
     let colW = 0;
     for (const it of items) {
       colW = Math.max(colW, it.sz.w);
-      if (force || it.obj.x == null || it.obj.y == null) {
-        if (force || !it.obj.pinned) {
-          it.obj.x = colX;
-          it.obj.y = y;
-          it.obj.pinned = 0;
-          toSave.push({ kind: it.kind, id: it.obj.id, x: colX, y, pinned: false });
-        }
+      const needsMove = force || it.obj.x == null || it.obj.y == null || (!onlyMissing && !it.obj.pinned);
+      if (needsMove) {
+        it.obj.x = colX;
+        it.obj.y = y;
+        it.obj.pinned = 0;
+        toSave.push({ kind: it.kind, id: it.obj.id, x: colX, y, pinned: false });
       }
       posY.set(it.key, (it.obj.y ?? y) + it.sz.h / 2);
       y += it.sz.h + GAP_Y;
@@ -1596,8 +1593,16 @@ $("fitBtn").onclick = () => {
   syncCamTarget();
   applyTransform();
 };
-$("layoutBtn").onclick = () => { autoLayout(true); renderAll(); $("fitBtn").click(); status("auto-layout"); };
-$("dockLayoutBtn").onclick = () => { autoLayout(true); renderAll(); $("fitBtn").click(); status("auto-layout"); };
+const runRespectLayout = () => {
+  const prev = [
+    ...state.nodes.filter(n => n.x != null && n.y != null).map(n => ({ kind: "node", id: n.id, x: n.x, y: n.y, pinned: !!n.pinned })),
+    ...visibleToolJobs().filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
+  ];
+  if (prev.length) undoStack.push({ type: "move", caseId, items: prev });
+  autoLayout(false, true); renderAll(); $("fitBtn").click(); status("auto-layout (pinned kept)");
+};
+$("layoutBtn").onclick = runRespectLayout;
+$("dockLayoutBtn").onclick = runRespectLayout;
 $("timelineBtn").onclick = () => {
   const dated = state.nodes.map(n => ({ ...n, ts: n.valid_from || n.created_at })).filter(n => n.ts).sort((a, b) => a.ts.localeCompare(b.ts));
   const hours = new Array(24).fill(0);
@@ -1757,7 +1762,7 @@ async function loadCase() {
   state = await api(`/api/cases/${caseId}/graph`);
   jobs = await api(`/api/cases/${caseId}/jobs`);
   perfStats.api = performance.now() - _ta;
-  autoLayout(false);
+  autoLayout(false, true);
   renderAll();
   status(`${state.nodes.length} nodes · ${jobs.length} jobs`);
 }
