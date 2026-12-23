@@ -423,10 +423,15 @@ async def image_meta_ocr(node_id: int) -> dict[str, Any]:
 
     created_pivots: list[dict[str, Any]] = []
     exif_out: dict[str, Any] = {}
+    exif_raw: dict[str, str] = {}
     if shutil.which("exiftool"):
         proc = subprocess.run(["exiftool", "-j", "-n", str(local_path)], capture_output=True, text=True, timeout=20)
         if proc.returncode == 0:
             data = (json.loads(proc.stdout) or [{}])[0]
+            for k, v in data.items():
+                if k in {"SourceFile", "Directory", "ExifToolVersion", "FilePermissions"} or v in (None, ""):
+                    continue
+                exif_raw[k] = str(v)[:200]
             if "GPSLatitude" in data and "GPSLongitude" in data:
                 val = f"{data['GPSLatitude']},{data['GPSLongitude']}"
                 nid, _ = await db.upsert_node(cid, "location", val, origin_source="exiftool")
@@ -456,7 +461,8 @@ async def image_meta_ocr(node_id: int) -> dict[str, Any]:
         "exiftool_available": bool(shutil.which("exiftool")),
         "tesseract_available": bool(shutil.which("tesseract")),
         "exif": exif_out,
-        "ocr_text": ocr_text[:1000],
+        "exif_raw": exif_raw,
+        "ocr_text": ocr_text[:2000],
         "pivots": created_pivots,
     }
 
