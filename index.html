@@ -56,6 +56,8 @@
     }
     .node-card:hover { border-color:var(--line2); }
     .node-card.selected, .tool-card.selected { border-color:#6c8cd5 !important; box-shadow:0 0 0 2px #6c8cd5, 0 0 18px rgba(108,140,213,.45) !important; z-index:10; }
+    .node-card img { -webkit-user-drag:none; user-select:none; pointer-events:none; }
+    #world.dragging .node-card { transition:none; }
     .node-card.note { background:rgba(24,24,27,.78); border-style:dashed; color:#d4d4d8; min-width:140px; }
     .node-card.conf-high { border-color:rgba(74,222,128,.38); background:rgba(20,32,25,.92); box-shadow:0 0 0 1px rgba(74,222,128,.12), 0 4px 16px rgba(0,0,0,.35); }
     .node-card.conf-medium { border-color:var(--line); }
@@ -357,16 +359,22 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
-let mmRaf = 0;
+let tfRaf = 0, lastGridZ = -1;
 function applyTransform() {
-  // Pure transform (no CSS zoom layout thrash, no will-change bitmap lock) = smooth 60fps pan/zoom
-  world.style.left = "0px";
-  world.style.top = "0px";
-  world.style.zoom = "";
-  world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
-  viewport.style.backgroundPosition = `${vx}px ${vy}px`;
-  viewport.style.backgroundSize = `${32 * vz}px ${32 * vz}px`;
-  if (!mmRaf) mmRaf = requestAnimationFrame(() => { renderMinimap(); mmRaf = 0; });
+  if (tfRaf) return;
+  tfRaf = requestAnimationFrame(() => {
+    tfRaf = 0;
+    world.style.left = "0px";
+    world.style.top = "0px";
+    world.style.zoom = "";
+    world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+    viewport.style.backgroundPosition = `${vx}px ${vy}px`;
+    if (vz !== lastGridZ) {
+      viewport.style.backgroundSize = `${32 * vz}px ${32 * vz}px`;
+      lastGridZ = vz;
+    }
+    if (perfOn) renderMinimap();
+  });
 }
 
 let minimapBounds = { minX: 0, minY: 0, scale: 1, padX: 0, padY: 0 };
@@ -635,18 +643,32 @@ function autoLayout(force = false) {
 // ---------- Rendering ----------
 function clusterById(id) { return state.clusters.find(c => c.id === id); }
 
+const nodeSizeCache = new Map();
+const jobSizeCache = new Map();
+
+function rebuildSizeCache() {
+  nodeSizeCache.clear();
+  jobSizeCache.clear();
+  nodesLayer.querySelectorAll(".node-card").forEach(el => {
+    nodeSizeCache.set(Number(el.dataset.nodeId), { w: el.offsetWidth, h: el.offsetHeight });
+  });
+  nodesLayer.querySelectorAll(".tool-card").forEach(el => {
+    jobSizeCache.set(Number(el.dataset.jobId), { w: el.offsetWidth, h: el.offsetHeight });
+  });
+}
+
 function getNodeBox(id) {
-  const el = nodesLayer.querySelector(`[data-node-id="${id}"]`);
   const n = state.nodes.find(x => x.id === id);
   if (!n) return null;
-  return { x: n.x || 0, y: n.y || 0, w: el ? el.offsetWidth : 200, h: el ? el.offsetHeight : 44 };
+  const sz = nodeSizeCache.get(id) || { w: 200, h: 44 };
+  return { x: n.x || 0, y: n.y || 0, w: sz.w, h: sz.h };
 }
 
 function getJobBox(id) {
-  const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
   const j = jobs.find(x => x.id === id);
   if (!j) return null;
-  return { x: j.x || 0, y: j.y || 0, w: el ? el.offsetWidth : 260, h: el ? el.offsetHeight : 120 };
+  const sz = jobSizeCache.get(id) || { w: 260, h: 120 };
+  return { x: j.x || 0, y: j.y || 0, w: sz.w, h: sz.h };
 }
 
 function smartCurve(a, b) {
@@ -775,6 +797,7 @@ function attachDrag(el, kind, item) {
     }).filter(Boolean);
 
     let moved = false, raf = 0;
+    world.classList.add("dragging");
     el.setPointerCapture(e.pointerId);
     el.onpointermove = (ev) => {
       const dx = (ev.clientX - startX) / vz, dy = (ev.clientY - startY) / vz;
@@ -786,6 +809,7 @@ function attachDrag(el, kind, item) {
       if (!raf) raf = requestAnimationFrame(() => { renderEdges(); raf = 0; });
     };
     el.onpointerup = () => {
+      world.classList.remove("dragging");
       el.onpointermove = null; el.onpointerup = null;
       if (moved) {
         undoStack.push({
@@ -828,7 +852,7 @@ function renderNodesAndTools() {
       const fname = String(localPath).split("/").pop();
       // Strictly local snapshot preview (0 external HTTP requests)
       if (/^[a-f0-9]{64}\.(png|jpg|jpeg|webp|gif|bin)$/.test(fname)) {
-        imgPreview = `<img src="/api/snapshots/${fname}" alt="" style="width:100%;max-height:110px;object-fit:cover;border-radius:4px;margin:4px 0;display:block;border:1px solid var(--line)" loading="lazy" />`;
+        imgPreview = `<img draggable="false" src="/api/snapshots/${fname}" alt="" style="width:100%;max-height:110px;object-fit:cover;border-radius:4px;margin:4px 0;display:block;border:1px solid var(--line)" loading="lazy" />`;
       }
       const ph = meta.phash ? `<div class="muted mono" style="font-size:9px">phash: ${meta.phash}</div>` : "";
       el.innerHTML =
@@ -916,11 +940,13 @@ function renderNodesAndTools() {
 function renderAll() {
   const _tn = performance.now();
   renderNodesAndTools();
+  rebuildSizeCache();
   perfStats.rn = performance.now() - _tn;
   renderEdges();
   renderDrawings();
   renderSideLists();
   updateSelectionUI();
+  renderMinimap();
   applyTransform();
 }
 
