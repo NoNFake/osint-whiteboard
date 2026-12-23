@@ -74,6 +74,7 @@ class JobIn(BaseModel):
 class NodePatch(BaseModel):
     label: str | None = None
     confidence: str | None = None
+    sensitivity: str | None = None
     cluster_id: int | None = None
     clear_cluster: bool = False
 
@@ -328,6 +329,7 @@ async def patch_node(node_id: int, body: NodePatch) -> dict[str, Any]:
         node_id,
         label=body.label,
         confidence=body.confidence,
+        sensitivity=body.sensitivity,
         cluster_id=body.cluster_id,
         clear_cluster=body.clear_cluster,
     )

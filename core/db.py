@@ -454,6 +454,7 @@ class Database:
         *,
         label: str | None = None,
         confidence: str | None = None,
+        sensitivity: str | None = None,
         cluster_id: int | None = None,
         clear_cluster: bool = False,
     ) -> dict[str, Any] | None:
@@ -465,6 +466,9 @@ class Database:
         if confidence is not None:
             sets.append("confidence = ?")
             vals.append(confidence.lower())
+        if sensitivity in {"normal", "restricted"}:
+            sets.append("sensitivity = ?")
+            vals.append(sensitivity)
         if clear_cluster:
             sets.append("cluster_id = NULL")
         elif cluster_id is not None:

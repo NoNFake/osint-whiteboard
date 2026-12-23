@@ -65,6 +65,17 @@
     .node-card.conf-high { border-color:rgba(74,222,128,.55); background:#142019; }
     .node-card.conf-medium { border-color:var(--line); }
     .node-card.conf-low { border-color:rgba(251,191,36,.55); background:#211c12; }
+    .node-card.restricted { border-color:rgba(248,113,113,.75); border-style:dashed; }
+    .sens-badge { font-size:8px; color:var(--err); border:1px solid rgba(248,113,113,.5); border-radius:3px; padding:0 3px; text-transform:uppercase; }
+    #inspectorPanel {
+      position:fixed; top:48px; right:64px; width:264px; max-height:calc(100vh - 190px); z-index:24;
+      background:var(--panel); border:1px solid var(--line); border-radius:8px;
+      padding:10px; overflow:auto; display:none;
+    }
+    #inspectorPanel.open { display:block; }
+    #inspectorPanel .ins-kv { display:flex; justify-content:space-between; gap:6px; font-size:10px; margin-bottom:4px; }
+    #inspectorPanel .ins-k { color:var(--muted); flex-shrink:0; }
+    #inspectorPanel .ins-v { color:#e4e4e7; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
     .node-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px; }
     .node-type { font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
     .node-val { font-size:12px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -110,7 +121,7 @@
       display:flex; flex-direction:column; gap:4px; padding:6px;
       background:var(--panel); border:1px solid var(--line); border-radius:8px;
     }
-    #rightRail button { width:34px; height:32px; padding:0; font-size:10px; }
+    #rightRail button { width:42px; height:30px; padding:0; font-size:10px; }
 
     /* Bottom dock */
     #dock {
@@ -237,13 +248,14 @@
   <div id="statusBar">ready</div>
 
   <div id="rightRail">
-    <button id="fitBtn" title="Fit to screen">FIT</button>
-    <button id="layoutBtn" title="Auto-layout">LAY</button>
-    <button id="timelineBtn" title="Timeline">TIM</button>
-    <button id="unknownBtn" title="Unknown queue">UNK</button>
-    <button id="dorksBtn" title="Google Dorks">DRK</button>
-    <button id="exportBtn" title="Export MD">EXP</button>
+    <button id="fitBtn" title="Fit to screen">Fit</button>
+    <button id="layoutBtn" title="Auto-layout">Lay</button>
+    <button id="timelineBtn" title="Timeline">Time</button>
+    <button id="unknownBtn" title="Unknown queue">Queue</button>
+    <button id="dorksBtn" title="Google Dorks">Dorks</button>
+    <button id="exportBtn" title="Export Markdown">Export</button>
   </div>
+  <aside id="inspectorPanel"></aside>
 
   <div id="minimap" title="Click or drag to navigate"><canvas id="minimapCanvas" width="190" height="124"></canvas><div id="minimapVp"></div></div>
   <div id="scanTip"></div>
@@ -518,6 +530,77 @@ function updateSelectionUI() {
     el.classList.toggle("selected", selected.has(el.dataset.key));
   });
   if (selected.size > 0) status(`${selected.size} selected`);
+  renderInspector();
+}
+
+function renderInspector() {
+  const panel = $("inspectorPanel");
+  if (!panel) return;
+  const nodeKeys = [...selected].filter(k => k.startsWith("node:"));
+  if (nodeKeys.length !== 1) { panel.classList.remove("open"); return; }
+  const nid = Number(nodeKeys[0].slice(5));
+  const n = state.nodes.find(x => x.id === nid);
+  if (!n) { panel.classList.remove("open"); return; }
+  const isRes = n.sensitivity === "restricted";
+  const relEdges = state.edges.filter(e => e.source_id === n.id || e.target_id === n.id);
+  const cmts = (state.comments || []).filter(c => c.node_id === n.id);
+  const evUrl = safeUrl(n.evidence_url);
+  const sha = n.sha256 || "";
+  panel.innerHTML =
+    `<div class="row" style="justify-content:space-between;margin-bottom:6px">
+      <strong style="font-size:11px;text-transform:uppercase">${esc(n.type)}</strong>
+      <button id="insClose" style="padding:0 5px;font-size:10px">×</button>
+    </div>
+    <div class="mono" style="font-size:11px;word-break:break-all;margin-bottom:8px;color:#fafafa">${esc(n.label || n.value)}</div>
+    <div class="row">
+      <select id="insConf" style="flex:1">
+        <option value="high"${n.confidence === "high" ? " selected" : ""}>high</option>
+        <option value="medium"${(n.confidence || "medium") === "medium" ? " selected" : ""}>medium</option>
+        <option value="low"${n.confidence === "low" ? " selected" : ""}>low</option>
+      </select>
+      <button id="insSens" style="color:${isRes ? "var(--err)" : "var(--muted)"};border-color:${isRes ? "rgba(248,113,113,.6)" : "var(--line)"}">${isRes ? "RESTRICTED" : "Normal"}</button>
+    </div>
+    <h4>Provenance</h4>
+    <div class="ins-kv"><span class="ins-k">source</span><span class="ins-v">${esc(n.origin_source || "-")}</span></div>
+    <div class="ins-kv"><span class="ins-k">valid</span><span class="ins-v">${esc((n.valid_from || "").slice(0, 10) || "-")} → ${esc((n.valid_to || "").slice(0, 10) || "now")}</span></div>
+    ${evUrl ? `<div class="ins-kv"><span class="ins-k">evidence</span><a class="ins-v" href="${esc(evUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">open link</a></div>` : ""}
+    ${sha ? `<div class="row" style="margin-top:4px"><span class="mono muted" style="font-size:9px;flex:1;overflow:hidden;text-overflow:ellipsis">${esc(sha.slice(0, 16))}…</span><button id="insCopySha" style="padding:1px 5px;font-size:9px">Copy</button><button id="insVault" style="padding:1px 5px;font-size:9px">Vault</button></div>` : ""}
+    <h4>Edges (${relEdges.length})</h4>
+    <div style="max-height:90px;overflow:auto">${relEdges.slice(0, 12).map(e => {
+      const otherId = e.source_id === n.id ? e.target_id : e.source_id;
+      const other = state.nodes.find(x => x.id === otherId);
+      const arrow = e.source_id === n.id ? "→" : "←";
+      return `<div class="muted" style="font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer" data-ins-fid="${otherId}">${arrow} ${esc(e.edge_type)} ${esc(other ? (other.label || other.value) : "#" + otherId)}</div>`;
+    }).join("") || '<span class="muted">none</span>'}</div>
+    <h4>Comments (${cmts.length})</h4>
+    <div style="max-height:80px;overflow:auto;margin-bottom:4px">${cmts.map(c => `<div class="item" style="white-space:pre-wrap;font-size:10px">${esc(c.text)}</div>`).join("") || '<span class="muted">none</span>'}</div>
+    <div class="row" style="margin-bottom:0"><input id="insCmtIn" placeholder="Add note..." style="flex:1" /><button id="insCmtBtn" class="primary">+</button></div>`;
+  panel.classList.add("open");
+  $("insClose").onclick = () => { selected.clear(); updateSelectionUI(); };
+  $("insConf").onchange = async (e) => {
+    await api(`/api/nodes/${n.id}`, { method: "PATCH", body: JSON.stringify({ confidence: e.target.value }) });
+    await loadCase();
+  };
+  $("insSens").onclick = async () => {
+    await api(`/api/nodes/${n.id}`, { method: "PATCH", body: JSON.stringify({ sensitivity: isRes ? "normal" : "restricted" }) });
+    await loadCase();
+  };
+  if ($("insCopySha")) $("insCopySha").onclick = () => { navigator.clipboard?.writeText(sha); status("sha256 copied"); };
+  if ($("insVault")) $("insVault").onclick = async () => {
+    const txt = await fetch(`/api/vault/${sha}`).then(r => r.text());
+    openModal(`<strong>Vault ${esc(sha.slice(0, 16))}…</strong><pre style="margin:8px 0">${esc(txt.slice(0, 8000))}</pre><div class="row" style="justify-content:flex-end;margin-bottom:0"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>`);
+  };
+  panel.querySelectorAll("[data-ins-fid]").forEach(el => {
+    el.onclick = () => focusNode(Number(el.dataset.insFid));
+  });
+  const addCmt = async () => {
+    const text = $("insCmtIn").value.trim();
+    if (!text) return;
+    await api(`/api/nodes/${n.id}/comments`, { method: "POST", body: JSON.stringify({ case_id: caseId, text }) });
+    await loadCase();
+  };
+  $("insCmtBtn").onclick = addCmt;
+  $("insCmtIn").onkeydown = (e) => { if (e.key === "Enter") addCmt(); };
 }
 
 function focusJob(jobId) {
@@ -1043,8 +1126,9 @@ function renderNodesAndTools() {
     if (searchFilter && !searchFilter.has(n.id)) continue;
     const el = document.createElement("div");
     const isNote = n.type === "note";
+    const isRes = n.sensitivity === "restricted";
     const conf = (n.confidence || "medium").toLowerCase();
-    el.className = "node-card" + (isNote ? " note" : ` conf-${conf}`);
+    el.className = "node-card" + (isNote ? " note" : ` conf-${conf}`) + (isRes ? " restricted" : "");
     el.dataset.nodeId = n.id;
     el.style.left = (n.x || 0) + "px";
     el.style.top = (n.y || 0) + "px";
@@ -1062,12 +1146,12 @@ function renderNodesAndTools() {
       const ph = meta.phash ? `<div class="muted mono" style="font-size:9px">phash: ${esc(meta.phash)}</div>` : "";
       el.innerHTML =
         (cl ? `<div class="cluster-pill"><span class="dot" style="background:${esc(cl.color)}"></span>${esc(cl.name)}</div>` : "") +
-        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span class="conf-badge ${esc(conf)}">${esc(conf[0].toUpperCase())}</span></div>` +
+        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:3px;align-items:center">${isRes ? `<span class="sens-badge">RES</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf[0].toUpperCase())}</span></span></div>` +
         imgPreview + ph;
     } else {
       el.innerHTML =
         (cl ? `<div class="cluster-pill"><span class="dot" style="background:${esc(cl.color)}"></span>${esc(cl.name)}</div>` : "") +
-        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span class="conf-badge ${esc(conf)}">${esc(conf[0].toUpperCase())}</span></div>` +
+        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:3px;align-items:center">${isRes ? `<span class="sens-badge">RES</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf[0].toUpperCase())}</span></span></div>` +
         `<div class="node-val" title="${esc(n.label || n.value)}">${esc(n.label || n.value)}</div>`;
     }
     attachDrag(el, "node", n);
