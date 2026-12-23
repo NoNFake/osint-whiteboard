@@ -149,6 +149,22 @@ async def get_config() -> dict[str, bool]:
     return {"debug": os.getenv("OSINT_DEBUG", "").lower() in {"1", "true", "yes"}}
 
 
+@app.post("/api/perf/log")
+async def log_perf(payload: dict[str, Any]) -> dict[str, bool]:
+    with open("perf.log", "a", encoding="utf-8") as f:
+        f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    return {"ok": True}
+
+
+@app.get("/api/perf/log")
+async def read_perf_log(limit: int = 50) -> list[dict[str, Any]]:
+    p = Path("perf.log")
+    if not p.exists():
+        return []
+    lines = p.read_text(encoding="utf-8").splitlines()[-max(1, min(limit, 500)):]
+    return [json.loads(ln) for ln in lines if ln.strip()]
+
+
 @app.get("/api/cases")
 async def list_cases() -> list[dict[str, Any]]:
     return await db.list_cases()

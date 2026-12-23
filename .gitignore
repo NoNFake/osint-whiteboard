@@ -13,4 +13,5 @@ wheels/
 *.db*
 vault/
 snapshots/
+perf.log
 .env
