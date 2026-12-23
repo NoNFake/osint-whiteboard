@@ -21,7 +21,7 @@ from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 import imagehash
-from PIL import Image
+from PIL import Image, ImageStat
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -77,12 +77,28 @@ def archive_avatar(client: httpx.Client, vault_dir: Path, img_url: str, add) -> 
     try:
         ir = client.get(img_url, timeout=10)
         if ir.status_code == 200 and ir.content:
-            img_sha, img_path = save_vault(vault_dir, ir.content)
-            info = {"avatar_url": img_url, "avatar_sha256": img_sha, "avatar_vault_path": img_path}
+            digest = hashlib.sha256(ir.content).hexdigest()
+            ctype = (ir.headers.get("content-type") or "").lower()
+            ext = "jpg" if "jpeg" in ctype or "jpg" in ctype else "webp" if "webp" in ctype else "gif" if "gif" in ctype else "png"
+            snap_dir = REPO_ROOT / "snapshots"
+            snap_dir.mkdir(parents=True, exist_ok=True)
+            local_path = snap_dir / f"{digest}.{ext}"
+            local_path.write_bytes(ir.content)
+            rel_path = f"snapshots/{digest}.{ext}"
+            info: dict = {"avatar_url": img_url, "avatar_sha256": digest, "avatar_local_path": rel_path}
             try:
-                ph = str(imagehash.phash(Image.open(io.BytesIO(ir.content))))
+                img = Image.open(io.BytesIO(ir.content))
+                ph = str(imagehash.phash(img))
+                stddev = round(float(ImageStat.Stat(img.convert("L")).stddev[0]), 2)
                 info["avatar_phash"] = ph
-                add("avatar_phash", ph)
+                info["avatar_stddev"] = stddev
+                add("image", rel_path, "MENTIONED_IN", meta={
+                    "phash": ph,
+                    "sha256": digest,
+                    "local_path": rel_path,
+                    "source_url": img_url,
+                    "stddev": stddev,
+                })
             except Exception as exc:
                 print(f"phash skip: {exc}", file=sys.stderr)
             return info
@@ -178,12 +194,15 @@ def make_pivot_adder():
     pivots: list[dict] = []
     seen: set[tuple[str, str]] = set()
 
-    def add(ptype: str, val: str, edge_type: str = "MENTIONED_IN") -> None:
+    def add(ptype: str, val: str, edge_type: str = "MENTIONED_IN", meta: dict | None = None) -> None:
         val = (val or "").strip()
         if not val or (ptype, val.lower()) in seen:
             return
         seen.add((ptype, val.lower()))
-        pivots.append({"type": ptype, "value": val, "edge_type": edge_type, "auto_expand": False})
+        entry: dict = {"type": ptype, "value": val, "edge_type": edge_type, "auto_expand": False}
+        if meta:
+            entry["meta"] = meta
+        pivots.append(entry)
 
     return pivots, add
 

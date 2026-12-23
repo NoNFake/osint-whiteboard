@@ -20,7 +20,14 @@ EDGE_TYPES = {
     "MENTIONED_IN",
     "MEMBER_OF",
     "SAME_AS",
+    "same_avatar",
 }
+
+# Avatar perceptual-hash auto-linking config
+MAX_PHASH_DISTANCE = 6
+SAME_AVATAR_CONFIDENCE = 0.85
+DEFAULT_AVATAR_PHASHES: set[str] = set()
+MIN_IMAGE_STDDEV = 8.0
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
@@ -147,13 +154,17 @@ class Database:
         await self.conn.execute("PRAGMA busy_timeout=5000;")
         await self.conn.execute("PRAGMA foreign_keys=ON;")
         await self.conn.executescript(SCHEMA)
-        # Idempotent migrations for v2 canvas coordinates & pin state
+        # Idempotent migrations for v2 canvas coordinates, pin state, and node meta
         for tbl in ("nodes", "jobs"):
             for col_def in ("x REAL", "y REAL", "pinned INTEGER NOT NULL DEFAULT 0"):
                 try:
                     await self.conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_def}")
                 except aiosqlite.OperationalError:
                     pass
+        try:
+            await self.conn.execute("ALTER TABLE nodes ADD COLUMN meta_json TEXT")
+        except aiosqlite.OperationalError:
+            pass
         await self.conn.commit()
 
     async def close(self) -> None:
@@ -190,15 +201,17 @@ class Database:
         valid_from: str | None = None,
         valid_to: str | None = None,
         created_by_job_id: int | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> tuple[int, bool]:
         norm = normalize(node_type, value)
+        meta_json = json.dumps(meta, ensure_ascii=False) if meta else None
         cur = await self.db.execute(
             """
             INSERT OR IGNORE INTO nodes(
                 case_id, type, value, normalized_value, label, confidence, sensitivity,
                 origin_source, evidence_url, vault_path, sha256, valid_from, valid_to,
-                created_by_job_id, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_by_job_id, meta_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 case_id,
@@ -215,18 +228,80 @@ class Database:
                 valid_from,
                 valid_to,
                 created_by_job_id,
+                meta_json,
                 utcnow(),
             ),
         )
         created = cur.rowcount > 0
         row = await (
             await self.db.execute(
-                "SELECT id FROM nodes WHERE case_id = ? AND type = ? AND normalized_value = ?",
+                "SELECT id, meta_json FROM nodes WHERE case_id = ? AND type = ? AND normalized_value = ?",
                 (case_id, node_type, norm),
             )
         ).fetchone()
+        nid = int(row["id"])
+        if not created and meta_json and not row["meta_json"]:
+            await self.db.execute("UPDATE nodes SET meta_json = ? WHERE id = ?", (meta_json, nid))
         await self.db.commit()
-        return int(row["id"]), created
+        if node_type == "image" and meta and meta.get("phash"):
+            await self.link_similar_images(case_id, nid, created_by_job_id=created_by_job_id)
+        return nid, created
+
+    async def link_similar_images(
+        self,
+        case_id: int,
+        node_id: int,
+        *,
+        created_by_job_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        row = await (
+            await self.db.execute("SELECT id, meta_json FROM nodes WHERE id = ? AND case_id = ?", (node_id, case_id))
+        ).fetchone()
+        if not row or not row["meta_json"]:
+            return []
+        meta = json.loads(row["meta_json"])
+        phash = str(meta.get("phash") or "").lower().strip()
+        if not phash or phash in DEFAULT_AVATAR_PHASHES:
+            return []
+        if "stddev" in meta and float(meta["stddev"]) < MIN_IMAGE_STDDEV:
+            return []
+        try:
+            h1 = int(phash, 16)
+        except ValueError:
+            return []
+
+        # shortcut: O(n) scan over image nodes in DB; switch to BK-tree above ~10k images
+        others = await (
+            await self.db.execute(
+                "SELECT id, value, meta_json FROM nodes WHERE case_id = ? AND type = 'image' AND id != ? AND meta_json IS NOT NULL",
+                (case_id, node_id),
+            )
+        ).fetchall()
+        matches: list[dict[str, Any]] = []
+        for other in others:
+            om = json.loads(other["meta_json"])
+            oph = str(om.get("phash") or "").lower().strip()
+            if not oph or oph in DEFAULT_AVATAR_PHASHES:
+                continue
+            if "stddev" in om and float(om["stddev"]) < MIN_IMAGE_STDDEV:
+                continue
+            try:
+                dist = (h1 ^ int(oph, 16)).bit_count()
+            except ValueError:
+                continue
+            if dist <= MAX_PHASH_DISTANCE:
+                s_id, t_id = sorted((node_id, int(other["id"])))
+                edge_id, created = await self.add_edge(
+                    case_id,
+                    s_id,
+                    t_id,
+                    "same_avatar",
+                    confidence=str(SAME_AVATAR_CONFIDENCE),
+                    origin_source="local_phash",
+                    created_by_job_id=created_by_job_id,
+                )
+                matches.append({"node_id": int(other["id"]), "distance": dist, "edge_id": edge_id, "created": created})
+        return matches
 
     async def add_edge(
         self,
@@ -323,6 +398,7 @@ class Database:
         created_edges: list[int] = []
 
         for pivot in result.get("pivots") or []:
+            meta = pivot.get("meta")
             node_id, node_created = await self.upsert_node(
                 case_id,
                 pivot["type"],
@@ -331,10 +407,11 @@ class Database:
                 origin_source=origin,
                 evidence_url=ev.get("url"),
                 vault_path=ev.get("vault_path"),
-                sha256=ev.get("sha256"),
+                sha256=(meta or {}).get("sha256") or ev.get("sha256"),
                 valid_from=ev.get("valid_from"),
                 valid_to=ev.get("valid_to"),
                 created_by_job_id=job_id,
+                meta=meta,
             )
             if node_created:
                 created_nodes.append(node_id)

@@ -277,8 +277,8 @@
   <div id="modal"><div class="box" id="modalBox"></div></div>
 
 <script>
-const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS"];
-const ENTITY_TYPES = ["username","email","phone","profile_url","url","domain","ip","tg_id","vk_id","display_name","person","btc","eth","trc20","ton","restricted","note"];
+const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS","same_avatar"];
+const ENTITY_TYPES = ["username","email","phone","profile_url","url","domain","ip","tg_id","vk_id","display_name","person","image","btc","eth","trc20","ton","restricted","note"];
 const activeEdges = new Set(EDGE_TYPES);
 let caseId = null, tools = [], jobs = [];
 let state = { nodes:[], edges:[], clusters:[], comments:[], drawings:[] };
@@ -614,8 +614,8 @@ function renderEdges() {
     edgesSvg.appendChild(svgEl("path", {
       d: bezierPath(s.x + s.w, s.y + s.h / 2, t.x, t.y + t.h / 2),
       fill: "none",
-      stroke: e.edge_type === "SAME_AS" ? "#e4e4e7" : "#52525b",
-      "stroke-width": e.edge_type === "SAME_AS" ? 1.8 : 1.2,
+      stroke: e.edge_type === "SAME_AS" ? "#e4e4e7" : e.edge_type === "same_avatar" ? "#6366f1" : "#52525b",
+      "stroke-width": e.edge_type === "SAME_AS" || e.edge_type === "same_avatar" ? 1.8 : 1.2,
     }));
   }
 }
@@ -706,10 +706,27 @@ function renderNodesAndTools() {
     el.style.top = (n.y || 0) + "px";
     const cl = n.cluster_id ? clusterById(n.cluster_id) : null;
     const conf = (n.confidence || "medium").toLowerCase();
-    el.innerHTML =
-      (cl ? `<div class="cluster-pill"><span class="dot" style="background:${cl.color}"></span>${cl.name}</div>` : "") +
-      `<div class="node-head"><span class="node-type">${n.type}</span><span class="conf-badge ${conf}">${conf[0].toUpperCase()}</span></div>` +
-      `<div class="node-val" title="${n.label || n.value}">${n.label || n.value}</div>`;
+    let imgPreview = "";
+    if (n.type === "image") {
+      let meta = {};
+      try { meta = n.meta_json ? JSON.parse(n.meta_json) : {}; } catch {}
+      const localPath = meta.local_path || n.value || "";
+      const fname = String(localPath).split("/").pop();
+      // Strictly local snapshot preview (0 external HTTP requests)
+      if (/^[a-f0-9]{64}\.(png|jpg|jpeg|webp|gif|bin)$/.test(fname)) {
+        imgPreview = `<img src="/api/snapshots/${fname}" alt="" style="width:100%;max-height:110px;object-fit:cover;border-radius:4px;margin:4px 0;display:block;border:1px solid var(--line)" loading="lazy" />`;
+      }
+      const ph = meta.phash ? `<div class="muted mono" style="font-size:9px">phash: ${meta.phash}</div>` : "";
+      el.innerHTML =
+        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${cl.color}"></span>${cl.name}</div>` : "") +
+        `<div class="node-head"><span class="node-type">${n.type}</span><span class="conf-badge ${conf}">${conf[0].toUpperCase()}</span></div>` +
+        imgPreview + ph;
+    } else {
+      el.innerHTML =
+        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${cl.color}"></span>${cl.name}</div>` : "") +
+        `<div class="node-head"><span class="node-type">${n.type}</span><span class="conf-badge ${conf}">${conf[0].toUpperCase()}</span></div>` +
+        `<div class="node-val" title="${n.label || n.value}">${n.label || n.value}</div>`;
+    }
     attachDrag(el, "node", n);
     el.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openNodeCtx(n, e.clientX, e.clientY); };
     el.onclick = async (e) => {
@@ -970,24 +987,56 @@ function openNodeCtx(node, x, y) {
   document.querySelectorAll("#nodeCtx .sub").forEach(s => s.classList.remove("open"));
   const compat = tools.filter(t => (t.accepts || []).includes(node.type));
   const doneTools = new Set(jobs.filter(j => j.node_id === node.id && j.status === "done").map(j => j.tool));
-  $("subCheck").innerHTML = compat.length
-    ? compat.map(t => {
-        const noKey = t.configured === false;
-        const ran = doneTools.has(t.name);
-        const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
-        return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
-      }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
-    : `<span class="muted">no tool for ${node.type}</span>`;
-  if ($("runChecksBtn")) {
-    $("runChecksBtn").onclick = async () => {
-      const chosen = [...$("subCheck").querySelectorAll("input:checked")].map(i => i.value);
+  if (node.type === "image") {
+    $("subCheck").innerHTML =
+      `<button class="act" id="imgSimilarBtn">Find similar in DB</button>` +
+      `<button class="act" id="imgReverseBtn">Reverse image search</button>` +
+      `<button class="act" id="imgMetaOcrBtn">Metadata &amp; OCR</button>`;
+    $("imgSimilarBtn").onclick = async () => {
       hideMenus();
-      for (const tool of chosen) {
-        status(`running ${tool}...`);
-        await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: node.id, tool, type: node.type, value: node.value }) });
-      }
+      const res = await api(`/api/nodes/${node.id}/image/similar`, { method: "POST" });
+      status(`same_avatar matches: ${res.matches.length}`);
       await loadCase();
     };
+    $("imgReverseBtn").onclick = async () => {
+      hideMenus();
+      const res = await api(`/api/nodes/${node.id}/image/reverse`, { method: "POST" });
+      openModal(
+        `<strong>Reverse image search</strong>` +
+        `<div style="margin:10px 0">${res.links.map(l => `<div class="item" style="cursor:pointer" data-rev="${l.url}">${l.name}</div>`).join("")}</div>` +
+        `<div class="row" style="justify-content:flex-end;margin-bottom:0"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>`
+      );
+      $("modalBox").querySelectorAll("[data-rev]").forEach(el => {
+        el.onclick = () => window.open(el.dataset.rev, "_blank", "noopener,noreferrer");
+      });
+    };
+    $("imgMetaOcrBtn").onclick = async () => {
+      hideMenus();
+      status("running exiftool & OCR...");
+      const res = await api(`/api/nodes/${node.id}/image/meta-ocr`, { method: "POST" });
+      status(`meta/ocr pivots: ${res.pivots.length}`);
+      await loadCase();
+    };
+  } else {
+    $("subCheck").innerHTML = compat.length
+      ? compat.map(t => {
+          const noKey = t.configured === false;
+          const ran = doneTools.has(t.name);
+          const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
+          return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
+        }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
+      : `<span class="muted">no tool for ${node.type}</span>`;
+    if ($("runChecksBtn")) {
+      $("runChecksBtn").onclick = async () => {
+        const chosen = [...$("subCheck").querySelectorAll("input:checked")].map(i => i.value);
+        hideMenus();
+        for (const tool of chosen) {
+          status(`running ${tool}...`);
+          await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: node.id, tool, type: node.type, value: node.value }) });
+        }
+        await loadCase();
+      };
+    }
   }
   $("urlQuick").style.display = (node.type === "profile_url" || node.type === "url") ? "block" : "none";
   $("nameQuick").style.display = (node.type === "display_name" || node.type === "person") ? "block" : "none";

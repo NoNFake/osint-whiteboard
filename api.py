@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import shutil
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
@@ -318,6 +322,93 @@ async def delete_edge(edge_id: int) -> dict[str, bool]:
         raise HTTPException(status_code=404, detail="Edge not found")
     bus.publish({"type": "edge_delete", "edge_id": edge_id})
     return {"deleted": True}
+
+
+@app.get("/api/snapshots/{filename}")
+async def read_snapshot(filename: str) -> FileResponse:
+    if not re.fullmatch(r"[a-f0-9]{64}\.(png|jpg|jpeg|webp|gif|bin)", filename):
+        raise HTTPException(status_code=400, detail="Invalid snapshot filename")
+    path = Path("snapshots") / filename
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return FileResponse(path)
+
+
+@app.post("/api/nodes/{node_id}/image/similar")
+async def image_find_similar(node_id: int) -> dict[str, Any]:
+    row = await (await db.db.execute("SELECT case_id FROM nodes WHERE id = ?", (node_id,))).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Node not found")
+    matches = await db.link_similar_images(int(row["case_id"]), node_id)
+    bus.publish({"type": "image_similar", "node_id": node_id, "count": len(matches)})
+    return {"matches": matches}
+
+
+@app.post("/api/nodes/{node_id}/image/reverse")
+async def image_reverse_links(node_id: int) -> dict[str, Any]:
+    row = await (await db.db.execute("SELECT meta_json, evidence_url FROM nodes WHERE id = ?", (node_id,))).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Node not found")
+    meta = json.loads(row["meta_json"]) if row["meta_json"] else {}
+    src = meta.get("source_url") or row["evidence_url"] or ""
+    q = quote(src, safe="") if src.startswith(("http://", "https://")) else ""
+    links = [
+        {"name": "Yandex Images", "url": f"https://yandex.com/images/search?rpt=imageview&url={q}" if q else "https://yandex.com/images/"},
+        {"name": "Google Lens", "url": f"https://lens.google.com/uploadbyurl?url={q}" if q else "https://lens.google.com/"},
+        {"name": "TinEye", "url": f"https://tineye.com/search?url={q}" if q else "https://tineye.com/"},
+    ]
+    return {"source_url": src, "links": links}
+
+
+@app.post("/api/nodes/{node_id}/image/meta-ocr")
+async def image_meta_ocr(node_id: int) -> dict[str, Any]:
+    row = await (await db.db.execute("SELECT case_id, value, meta_json FROM nodes WHERE id = ?", (node_id,))).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Node not found")
+    cid = int(row["case_id"])
+    meta = json.loads(row["meta_json"]) if row["meta_json"] else {}
+    local_path = Path(meta.get("local_path") or row["value"])
+    if not local_path.exists():
+        raise HTTPException(status_code=404, detail=f"Local file not found: {local_path}")
+
+    created_pivots: list[dict[str, Any]] = []
+    exif_out: dict[str, Any] = {}
+    if shutil.which("exiftool"):
+        proc = subprocess.run(["exiftool", "-j", "-n", str(local_path)], capture_output=True, text=True, timeout=20)
+        if proc.returncode == 0:
+            data = (json.loads(proc.stdout) or [{}])[0]
+            if "GPSLatitude" in data and "GPSLongitude" in data:
+                val = f"{data['GPSLatitude']},{data['GPSLongitude']}"
+                nid, _ = await db.upsert_node(cid, "location", val, origin_source="exiftool")
+                await db.add_edge(cid, node_id, nid, "MENTIONED_IN", origin_source="exiftool")
+                created_pivots.append({"type": "location", "value": val, "node_id": nid})
+                exif_out["gps"] = val
+            for key in ("Make", "Model", "Software", "CreatorTool"):
+                if data.get(key):
+                    val = str(data[key]).strip()
+                    nid, _ = await db.upsert_node(cid, "note", f"{key}: {val}", origin_source="exiftool")
+                    await db.add_edge(cid, node_id, nid, "MENTIONED_IN", origin_source="exiftool")
+                    created_pivots.append({"type": "note", "value": f"{key}: {val}", "node_id": nid})
+                    exif_out[key] = val
+
+    ocr_text = ""
+    if shutil.which("tesseract"):
+        proc = subprocess.run(["tesseract", str(local_path), "stdout", "--psm", "3"], capture_output=True, text=True, timeout=25)
+        if proc.returncode == 0:
+            ocr_text = proc.stdout.strip()
+            if ocr_text:
+                nid, _ = await db.upsert_node(cid, "note", f"OCR: {ocr_text[:240]}", origin_source="tesseract")
+                await db.add_edge(cid, node_id, nid, "MENTIONED_IN", origin_source="tesseract")
+                created_pivots.append({"type": "note", "value": f"OCR: {ocr_text[:240]}", "node_id": nid})
+
+    bus.publish({"type": "image_meta_ocr", "node_id": node_id, "count": len(created_pivots)})
+    return {
+        "exiftool_available": bool(shutil.which("exiftool")),
+        "tesseract_available": bool(shutil.which("tesseract")),
+        "exif": exif_out,
+        "ocr_text": ocr_text[:1000],
+        "pivots": created_pivots,
+    }
 
 
 @app.get("/api/vault/{sha256}")

@@ -12,4 +12,5 @@ wheels/
 # Local runtime state
 *.db*
 vault/
+snapshots/
 .env
