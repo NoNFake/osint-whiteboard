@@ -57,7 +57,13 @@
     .node-card:hover { border-color:var(--line2); }
     .node-card.selected, .tool-card.selected { border-color:#6c8cd5 !important; box-shadow:0 0 0 2px #6c8cd5, 0 0 18px rgba(108,140,213,.45) !important; z-index:10; }
     .node-card img { -webkit-user-drag:none; user-select:none; pointer-events:none; }
+    .node-card, .tool-card { contain:layout style; }
     #world.dragging .node-card { transition:none; }
+    /* Level-of-Detail (LOD): strip shadows/heavy DOM details when zoomed out for buttery 120fps */
+    #world.lod-mid .node-card, #world.lod-mid .tool-card { box-shadow:none !important; }
+    #world.lod-low .node-card, #world.lod-low .tool-card { box-shadow:none !important; background:#18181b; }
+    #world.lod-low .node-head, #world.lod-low .cluster-pill, #world.lod-low .chips, #world.lod-low .raw-box, #world.lod-low .tabs, #world.lod-low .node-card img, #world.lod-low .scan-embed { visibility:hidden; }
+    #world.lod-low .node-val { opacity:.75; }
     .node-card.note { background:rgba(24,24,27,.78); border-style:dashed; color:#d4d4d8; min-width:140px; }
     .node-card.conf-high { border-color:rgba(74,222,128,.38); background:rgba(20,32,25,.92); box-shadow:0 0 0 1px rgba(74,222,128,.12), 0 4px 16px rgba(0,0,0,.35); }
     .node-card.conf-medium { border-color:var(--line); }
@@ -359,15 +365,22 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
-let tfRaf = 0, lastGridZ = -1;
+let tfRaf = 0, lastGridZ = -1, idleTimer = 0;
 function applyTransform() {
   if (tfRaf) return;
   tfRaf = requestAnimationFrame(() => {
     tfRaf = 0;
+    // Promote to GPU layer only while moving, then release so zoomed-in text re-rasterizes razor sharp
+    world.style.willChange = "transform";
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { world.style.willChange = "auto"; }, 180);
+
     world.style.left = "0px";
     world.style.top = "0px";
     world.style.zoom = "";
     world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+    world.classList.toggle("lod-low", vz < 0.55);
+    world.classList.toggle("lod-mid", vz >= 0.55 && vz < 0.85);
     viewport.style.backgroundPosition = `${vx}px ${vy}px`;
     if (vz !== lastGridZ) {
       viewport.style.backgroundSize = `${32 * vz}px ${32 * vz}px`;
