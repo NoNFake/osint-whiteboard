@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import time
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
@@ -68,13 +69,19 @@ def map_category(raw: str) -> str:
     return "long_tail"
 
 
+def _proxy_kw() -> dict[str, Any]:
+    pool = [p.strip() for p in os.getenv("PROXY_POOL", "").split(",") if p.strip()]
+    proxy = pool[0] if pool else os.getenv("OSINT_PROXY", "").strip()
+    return {"proxy": proxy} if proxy else {}
+
+
 async def load_wmn_sites(vault_dir: Path) -> list[dict[str, Any]]:
     vault_dir.mkdir(parents=True, exist_ok=True)
     cache_path = vault_dir / "wmn-data.json"
     if cache_path.exists():
         data = json.loads(cache_path.read_text(encoding="utf-8"))
         return list(data.get("sites") or [])
-    async with AsyncSession(impersonate=HTTP_IMPERSONATE) as session:
+    async with AsyncSession(impersonate=HTTP_IMPERSONATE, **_proxy_kw()) as session:
         resp = await session.get(WMN_URL, timeout=15)
         if resp.status_code == 200:
             cache_path.write_bytes(resp.content)
@@ -267,7 +274,7 @@ async def stream_username_scan(
     q: asyncio.Queue[tuple[int, dict[str, Any], str, str, list[dict[str, Any]]]] = asyncio.Queue()
     found_summary: list[dict[str, Any]] = []
 
-    async with AsyncSession(impersonate=HTTP_IMPERSONATE) as session:
+    async with AsyncSession(impersonate=HTTP_IMPERSONATE, **_proxy_kw()) as session:
         async def worker(s: dict[str, Any]) -> None:
             async with sem:
                 if s["kind"] == "wmn":

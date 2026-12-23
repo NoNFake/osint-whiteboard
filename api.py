@@ -151,6 +151,8 @@ async def get_config() -> dict[str, bool]:
 
 @app.post("/api/perf/log")
 async def log_perf(payload: dict[str, Any]) -> dict[str, bool]:
+    if os.getenv("OSINT_DEBUG", "").lower() not in {"1", "true", "yes"}:
+        return {"ok": False}
     with open("perf.log", "a", encoding="utf-8") as f:
         f.write(json.dumps(payload, ensure_ascii=False) + "\n")
     return {"ok": True}
