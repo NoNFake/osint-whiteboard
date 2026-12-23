@@ -285,6 +285,7 @@ let mode = "select", penColor = "#ef4444", spaceDown = false;
 let vx = 320, vy = 80, vz = 1;
 let ctxNode = null, ctxJob = null, connectSource = null, searchFilter = null;
 let selected = new Set(); // "node:<id>" | "job:<id>"
+let undoStack = []; // snapshots of deleted nodes + edges for Ctrl+Z
 let collapsedJobs = new Set(), toolTab = {}; // job_id -> "struct"|"raw"
 let lastCanvasPos = { x: 80, y: 80 };
 let posTimer = null, pendingPos = new Map();
@@ -1056,8 +1057,41 @@ $("actRemoveCluster").onclick = async () => {
   await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ clear_cluster: true }) });
   hideMenus(); await loadCase();
 };
+async function deleteNodesWithUndo(nodeIds) {
+  if (!nodeIds.length) return;
+  const idSet = new Set(nodeIds);
+  const nodesSnap = state.nodes.filter(n => idSet.has(n.id)).map(n => ({ ...n }));
+  const edgesSnap = state.edges.filter(e => idSet.has(e.source_id) || idSet.has(e.target_id)).map(e => ({ ...e }));
+  undoStack.push({ caseId, nodes: nodesSnap, edges: edgesSnap });
+  for (const id of nodeIds) await api(`/api/nodes/${id}`, { method: "DELETE" });
+  status(`deleted ${nodeIds.length} · Ctrl+Z to undo`);
+}
+
+async function undoLastDelete() {
+  const snap = undoStack.pop();
+  if (!snap || snap.caseId !== caseId) return;
+  const idMap = new Map();
+  const posItems = [];
+  for (const n of snap.nodes) {
+    const r = await api(`/api/cases/${caseId}/nodes`, {
+      method: "POST",
+      body: JSON.stringify({ type: n.type, value: n.value, label: n.label, confidence: n.confidence || "medium" }),
+    });
+    idMap.set(n.id, r.id);
+    if (n.x != null && n.y != null) posItems.push({ kind: "node", id: r.id, x: n.x, y: n.y, pinned: !!n.pinned });
+  }
+  if (posItems.length) await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: posItems }) });
+  for (const e of snap.edges) {
+    const s = idMap.get(e.source_id) ?? e.source_id;
+    const t = idMap.get(e.target_id) ?? e.target_id;
+    try { await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: s, target_id: t, edge_type: e.edge_type }) }); } catch {}
+  }
+  await loadCase();
+  status(`restored ${snap.nodes.length} node(s)`);
+}
+
 $("actDelete").onclick = async () => {
-  await api(`/api/nodes/${ctxNode.id}`, { method: "DELETE" });
+  await deleteNodesWithUndo([ctxNode.id]);
   hideMenus(); await loadCase();
 };
 $("jToggleFold").onclick = () => {
@@ -1244,12 +1278,21 @@ document.addEventListener("keydown", async (e) => {
     const jobIds = [...selected].filter(k => k.startsWith("job:")).map(k => Number(k.split(":")[1]));
     if (nodeIds.length || jobIds.length) {
       selected.clear();
-      for (const id of jobIds) await api(`/api/jobs/${id}`, { method: "DELETE" });
-      for (const id of nodeIds) await api(`/api/nodes/${id}`, { method: "DELETE" });
+      if (jobIds.length) {
+        const extra = state.nodes.filter(n => n.created_by_job_id && jobIds.includes(n.created_by_job_id)).map(n => n.id);
+        await deleteNodesWithUndo([...new Set([...nodeIds, ...extra])]);
+        for (const id of jobIds) await api(`/api/jobs/${id}`, { method: "DELETE" });
+      } else {
+        await deleteNodesWithUndo(nodeIds);
+      }
       await loadCase();
     }
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && mode === "pencil") { e.preventDefault(); $("undoDrawBtn").click(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) {
+    e.preventDefault();
+    if (mode === "pencil" && state.drawings.length) $("undoDrawBtn").click();
+    else await undoLastDelete();
+  }
 });
 document.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = false; });
 
