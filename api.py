@@ -48,6 +48,10 @@ class CaseIn(BaseModel):
     max_depth: int = 3
 
 
+class CasePatch(BaseModel):
+    pinned: bool
+
+
 class NodeIn(BaseModel):
     type: str
     value: str
@@ -161,7 +165,23 @@ async def name_variants(value: str) -> dict[str, list[str]]:
 @app.post("/api/cases")
 async def create_case(body: CaseIn) -> dict[str, Any]:
     cid = await db.create_case(body.name, body.scope_note, body.max_depth)
-    return {"id": cid, "name": body.name}
+    return {"id": cid, "name": body.name, "pinned": 0}
+
+
+@app.patch("/api/cases/{case_id}")
+async def patch_case(case_id: int, body: CasePatch) -> dict[str, Any]:
+    c = await db.set_case_pinned(case_id, body.pinned)
+    if not c:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return c
+
+
+@app.delete("/api/cases/{case_id}")
+async def delete_case(case_id: int) -> dict[str, bool]:
+    deleted = await db.delete_case(case_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return {"deleted": True}
 
 
 @app.get("/api/cases/{case_id}/graph")

@@ -130,9 +130,24 @@
     #modal { position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; align-items:center; justify-content:center; z-index:60; }
     #modal .box { width:540px; max-height:82vh; overflow:auto; background:#18181b; border:1px solid var(--line2); border-radius:6px; padding:16px; }
     .item { border:1px solid var(--line); border-radius:4px; padding:5px 7px; margin-bottom:5px; background:#111113; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .case-item { padding:5px 8px; border:1px solid transparent; border-radius:5px; cursor:pointer; margin-bottom:3px; color:#d4d4d8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .case-item { display:flex; align-items:center; justify-content:space-between; gap:4px; padding:4px 6px; border:1px solid transparent; border-radius:5px; cursor:pointer; margin-bottom:3px; color:#d4d4d8; }
     .case-item:hover { background:#202024; }
     .case-item.active { background:#27272a; border-color:var(--accent); color:#fafafa; }
+    .case-item .case-lbl { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .case-item .case-acts { display:flex; gap:2px; flex-shrink:0; opacity:.7; }
+    .case-item:hover .case-acts, .case-item.active .case-acts { opacity:1; }
+    .case-item .mini-btn { padding:1px 5px; font-size:10px; line-height:1.2; border-color:transparent; background:transparent; color:var(--muted); }
+    .case-item .mini-btn:hover { background:#111113; border-color:var(--line2); color:#fafafa; }
+    .case-item .mini-btn.pinned { color:#fbbf24; opacity:1; }
+    .job-card { border:1px solid var(--line); border-radius:6px; padding:6px 8px; margin-bottom:5px; background:#111113; cursor:pointer; transition:border-color .1s; }
+    .job-card:hover { border-color:var(--line2); }
+    .job-top { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px; }
+    .job-name { display:flex; align-items:center; gap:5px; font-weight:600; font-size:11px; color:#e4e4e7; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .job-dot { width:6px; height:6px; border-radius:50%; flex-shrink:0; }
+    .job-sub { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+    .job-target { font-size:10px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+    .job-acts { display:flex; gap:3px; flex-shrink:0; }
+    .job-acts button { padding:1px 5px; font-size:9px; border-radius:3px; }
     #caseList { max-height:130px; overflow:auto; margin-bottom:8px; }
     #searchResults { max-height:160px; overflow:auto; margin-bottom:4px; }
     .search-hit { padding:4px 7px; border:1px solid var(--line); border-radius:4px; margin-bottom:3px; cursor:pointer; background:#0f0f12; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
@@ -835,15 +850,38 @@ function renderSideLists() {
       }).join("")
     : "none";
   $("jobList").innerHTML = jobs.length
-    ? jobs.slice(0, 14).map(j =>
-        `<div class="item" style="display:flex;justify-content:space-between;align-items:center">
-          <span style="overflow:hidden;text-overflow:ellipsis">#${j.id} ${j.tool} <span class="muted">${j.result_status || j.status}</span></span>
-          ${j.status === "done" ? `<button data-rb="${j.id}">↩</button>` : ""}
-        </div>`
-      ).join("")
+    ? jobs.slice(0, 20).map(j => {
+        const rs = j.result_status || j.status;
+        const dotCol = rs === "found" ? "#4ade80" : j.status === "error" ? "#f87171" : rs === "unknown" ? "#fbbf24" : "#52525b";
+        const bCls = rs === "found" ? "ok" : j.status === "error" ? "err" : rs === "unknown" ? "warn" : "";
+        const lbl = rs === "not_found" ? "MISS" : rs === "rolled_back" ? "BACK" : rs === "unknown" ? "UNK" : rs.toUpperCase();
+        return `<div class="job-card" data-focus-job="${j.id}">
+          <div class="job-top">
+            <span class="job-name"><span class="job-dot" style="background:${dotCol}"></span>${j.tool} <span class="muted" style="font-weight:400">#${j.id}</span></span>
+            <span class="badge ${bCls}">${lbl}</span>
+          </div>
+          <div class="job-sub">
+            <span class="job-target" title="${j.normalized_value}">${j.normalized_value}</span>
+            <span class="job-acts">
+              ${j.status === "done" ? `<button data-rb="${j.id}" title="Undo nodes created by this job">Rollback</button>` : ""}
+              <button data-jdel="${j.id}" title="Delete job card" style="color:var(--err)">×</button>
+            </span>
+          </div>
+        </div>`;
+      }).join("")
     : "none";
+  $("jobList").querySelectorAll(".job-card").forEach(el => {
+    el.onclick = () => {
+      const jid = Number(el.dataset.focusJob);
+      const j = jobs.find(x => x.id === jid);
+      if (j && j.node_id) focusNode(j.node_id);
+    };
+  });
   $("jobList").querySelectorAll("button[data-rb]").forEach(b => {
-    b.onclick = async () => { await api(`/api/jobs/${b.dataset.rb}/rollback`, { method: "POST" }); await loadCase(); };
+    b.onclick = async (e) => { e.stopPropagation(); await api(`/api/jobs/${b.dataset.rb}/rollback`, { method: "POST" }); await loadCase(); };
+  });
+  $("jobList").querySelectorAll("button[data-jdel]").forEach(b => {
+    b.onclick = async (e) => { e.stopPropagation(); await api(`/api/jobs/${b.dataset.jdel}`, { method: "DELETE" }); await loadCase(); };
   });
 }
 
@@ -1515,15 +1553,49 @@ document.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = 
 async function loadCases() {
   const cases = await api("/api/cases");
   if (!cases.length) cases.push(await api("/api/cases", { method: "POST", body: JSON.stringify({ name: "Default" }) }));
-  if (!caseId) caseId = cases[0].id;
+  if (!caseId || !cases.some(c => c.id === caseId)) caseId = cases[0].id;
   $("caseList").innerHTML = cases.map(c =>
-    `<div class="case-item ${c.id === caseId ? "active" : ""}" data-cid="${c.id}">#${c.id} ${c.name}</div>`
+    `<div class="case-item ${c.id === caseId ? "active" : ""}" data-cid="${c.id}">
+      <span class="case-lbl" title="#${c.id} ${c.name}">${c.pinned ? "★ " : ""}<span class="muted">#${c.id}</span> ${c.name}</span>
+      <span class="case-acts">
+        <button class="mini-btn ${c.pinned ? "pinned" : ""}" data-pin="${c.id}" data-val="${c.pinned ? 0 : 1}" title="${c.pinned ? "Unpin" : "Pin"}">${c.pinned ? "★" : "☆"}</button>
+        <button class="mini-btn" data-cdel="${c.id}" data-cname="${c.name}" title="Delete case">×</button>
+      </span>
+    </div>`
   ).join("");
   $("caseList").querySelectorAll(".case-item").forEach(el => {
     el.onclick = async () => {
       caseId = Number(el.dataset.cid);
       $("caseList").querySelectorAll(".case-item").forEach(x => x.classList.toggle("active", Number(x.dataset.cid) === caseId));
       await loadCase();
+    };
+  });
+  $("caseList").querySelectorAll("button[data-pin]").forEach(b => {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      await api(`/api/cases/${b.dataset.pin}`, { method: "PATCH", body: JSON.stringify({ pinned: b.dataset.val === "1" }) });
+      await loadCases();
+    };
+  });
+  $("caseList").querySelectorAll("button[data-cdel]").forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const cid = Number(b.dataset.cdel);
+      const cname = b.dataset.cname;
+      openModal(`
+        <strong>Delete case #${cid} (${cname})?</strong>
+        <div class="muted" style="margin:8px 0">Removes all nodes, edges, jobs, clusters, and drawings in this case.</div>
+        <div class="row" style="justify-content:flex-end;margin-bottom:0">
+          <button onclick="document.getElementById('modal').style.display='none'">Cancel</button>
+          <button id="confirmDelCase" style="color:var(--err);border-color:rgba(248,113,113,.45)">Delete</button>
+        </div>
+      `);
+      $("confirmDelCase").onclick = async () => {
+        closeModal();
+        await api(`/api/cases/${cid}`, { method: "DELETE" });
+        if (caseId === cid) caseId = null;
+        await loadCases();
+      };
     };
   });
   await loadCase();
