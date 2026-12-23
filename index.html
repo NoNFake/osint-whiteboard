@@ -776,108 +776,104 @@ function autoLayout(force = false, onlyMissing = false) {
     if (!depth.has(k)) depth.set(k, (depth.get(`node:${j.node_id}`) ?? 0) + 1);
   }
 
-  // Group into strict left-to-right columns by depth
-  const cols = new Map();
+  // Build spanning tree (children sorted by confidence then id) and measure subtree heights
+  const GAP_X_TREE = 140, LEAF_GAP = 16, BRANCH_GAP = 56, ROOT_GAP = 96;
+  const itemByKey = new Map();
+  const childrenOf = new Map();
   const szMap = new Map();
-  const addToCol = (kind, obj) => {
+  const colMaxW = new Map();
+  const register = (kind, obj) => {
     const k = `${kind}:${obj.id}`;
     const d = depth.get(k) ?? 0;
     const sz = kind === "job" ? jobSize(obj.id) : nodeSize(obj.id);
+    itemByKey.set(k, { kind, obj, key: k, sz, d });
     szMap.set(k, sz);
-    if (!cols.has(d)) cols.set(d, []);
-    cols.get(d).push({ kind, obj, key: k, sz });
+    colMaxW.set(d, Math.max(colMaxW.get(d) || 0, sz.w));
+    const pk = parentOf.get(k);
+    if (pk) {
+      if (!childrenOf.has(pk)) childrenOf.set(pk, []);
+      childrenOf.get(pk).push(k);
+    }
   };
-  state.nodes.forEach(n => addToCol("node", n));
-  toolJobs.forEach(j => addToCol("job", j));
+  state.nodes.forEach(n => register("node", n));
+  toolJobs.forEach(j => register("job", j));
 
-  // Track occupied rectangles so nothing overlaps pinned/existing cards
-  const PAD = 12;
-  const occupied = [];
-  const fixedKeys = new Set();
-  for (const d of cols.keys()) {
-    for (const it of cols.get(d)) {
-      const hasPos = it.obj.x != null && it.obj.y != null;
-      const keep = !force && hasPos && (onlyMissing || it.obj.pinned);
-      if (keep) {
-        fixedKeys.add(it.key);
-        occupied.push({ x: it.obj.x, y: it.obj.y, w: it.sz.w, h: it.sz.h });
-      }
-    }
-  }
-  const hitsAny = (x, y, w, h) => occupied.some(r =>
-    x < r.x + r.w + PAD && x + w + PAD > r.x && y < r.y + r.h + PAD && y + h + PAD > r.y
-  );
-  const findFreeSlot = (prefX, prefY, w, h, minX) => {
-    const x = Math.max(minX, prefX);
-    if (!hitsAny(x, prefY, w, h)) return { x, y: prefY };
-    // Try tight vertical band right beside parent first
-    for (let step = 1; step <= 3; step++) {
-      const dy = step * (h + GAP_Y);
-      if (!hitsAny(x, prefY + dy, w, h)) return { x, y: prefY + dy };
-      if (!hitsAny(x, prefY - dy, w, h)) return { x, y: prefY - dy };
-    }
-    // Prefer shifting RIGHT into clean open space instead of shooting far up/down
-    for (let col = 1; col <= 16; col++) {
-      const tx = x + col * (w + GAP_X);
-      if (!hitsAny(tx, prefY, w, h)) return { x: tx, y: prefY };
-      for (let step = 1; step <= 3; step++) {
-        const dy = step * (h + GAP_Y);
-        if (!hitsAny(tx, prefY + dy, w, h)) return { x: tx, y: prefY + dy };
-        if (!hitsAny(tx, prefY - dy, w, h)) return { x: tx, y: prefY - dy };
-      }
-    }
-    return { x, y: prefY };
-  };
-
-  const sortedDepths = [...cols.keys()].sort((a, b) => a - b);
-  const posY = new Map();
-  const placedBox = new Map();
-  let colX = 40;
-  let maxColH = 0;
-
-  for (const d of sortedDepths) {
-    const items = cols.get(d);
-    const totalH = items.reduce((s, it) => s + it.sz.h, 0) + Math.max(0, items.length - 1) * GAP_Y;
-    maxColH = Math.max(maxColH, totalH);
-  }
-  const centerY = 40 + maxColH / 2;
-
-  for (const d of sortedDepths) {
-    const items = cols.get(d);
-    items.sort((a, b) => {
-      const pa = posY.get(parentOf.get(a.key)) ?? 0;
-      const pb = posY.get(parentOf.get(b.key)) ?? 0;
-      if (pa !== pb) return pa - pb;
+  for (const [, kids] of childrenOf) {
+    kids.sort((ka, kb) => {
+      const a = itemByKey.get(ka), b = itemByKey.get(kb);
+      const subDiff = (childrenOf.has(kb) ? 1 : 0) - (childrenOf.has(ka) ? 1 : 0);
+      if (subDiff !== 0) return subDiff;
       if (a.kind === "node" && b.kind === "node") {
         const cr = confRank(a.obj) - confRank(b.obj);
         if (cr !== 0) return cr;
       }
       return a.obj.id - b.obj.id;
     });
+  }
 
-    const totalH = items.reduce((s, it) => s + it.sz.h, 0) + Math.max(0, items.length - 1) * GAP_Y;
-    let y = Math.round(centerY - totalH / 2);
-    let colW = 0;
-    for (const it of items) {
-      colW = Math.max(colW, it.sz.w);
-      const pk = parentOf.get(it.key);
-      const pBox = pk ? placedBox.get(pk) : null;
-      const minX = pBox ? pBox.x + pBox.w + GAP_X : 40;
-      const prefY = pBox ? pBox.y : y;
-      if (!fixedKeys.has(it.key)) {
-        const slot = findFreeSlot(Math.max(colX, minX), prefY, it.sz.w, it.sz.h, minX);
-        it.obj.x = slot.x;
-        it.obj.y = slot.y;
-        it.obj.pinned = 0;
-        occupied.push({ x: slot.x, y: slot.y, w: it.sz.w, h: it.sz.h });
-        toSave.push({ kind: it.kind, id: it.obj.id, x: slot.x, y: slot.y, pinned: false });
-        y = slot.y + it.sz.h + GAP_Y;
-      }
-      const bx = it.obj.x ?? colX, by = it.obj.y ?? y;
-      placedBox.set(it.key, { x: bx, y: by, w: it.sz.w, h: it.sz.h });
-      posY.set(it.key, by + it.sz.h / 2);
+  const gapAfter = (k) => (childrenOf.has(k) ? BRANCH_GAP : LEAF_GAP);
+  const subH = new Map();
+  const measure = (k) => {
+    const sz = szMap.get(k);
+    const kids = childrenOf.get(k) || [];
+    if (!kids.length) { subH.set(k, sz.h); return sz.h; }
+    let total = 0;
+    kids.forEach((ck, i) => {
+      total += measure(ck);
+      if (i < kids.length - 1) total += Math.max(gapAfter(ck), gapAfter(kids[i + 1]));
+    });
+    const h = Math.max(sz.h, total);
+    subH.set(k, h);
+    return h;
+  };
+
+  const roots = [...itemByKey.keys()].filter(k => !parentOf.has(k) || !itemByKey.has(parentOf.get(k)));
+  roots.sort((ka, kb) => {
+    const diff = measure(kb) - measure(ka);
+    return diff !== 0 ? diff : itemByKey.get(ka).obj.id - itemByKey.get(kb).obj.id;
+  });
+
+  // Compute strict X coordinate per depth column from max card width
+  const sortedDepths = [...colMaxW.keys()].sort((a, b) => a - b);
+  const colX = new Map();
+  let curX = 40;
+  for (const d of sortedDepths) {
+    colX.set(d, curX);
+    curX += colMaxW.get(d) + GAP_X_TREE;
+  }
+
+  const place = (k, topY) => {
+    const it = itemByKey.get(k);
+    const kids = childrenOf.get(k) || [];
+    const totalH = subH.get(k) || it.sz.h;
+    const hasPos = it.obj.x != null && it.obj.y != null;
+    const keep = !force && hasPos && (onlyMissing || it.obj.pinned);
+    if (!keep) {
+      const x = colX.get(it.d) ?? 40;
+      const y = Math.round(topY + (totalH - it.sz.h) / 2);
+      it.obj.x = x;
+      it.obj.y = y;
+      it.obj.pinned = 0;
+      toSave.push({ kind: it.kind, id: it.obj.id, x, y, pinned: false });
     }
-    colX += colW + GAP_X;
+    if (!kids.length) return;
+    let kidsH = 0;
+    kids.forEach((ck, i) => {
+      kidsH += subH.get(ck) || szMap.get(ck).h;
+      if (i < kids.length - 1) kidsH += Math.max(gapAfter(ck), gapAfter(kids[i + 1]));
+    });
+    let yCursor = topY + Math.max(0, (totalH - kidsH) / 2);
+    kids.forEach((ck, i) => {
+      place(ck, yCursor);
+      yCursor += (subH.get(ck) || szMap.get(ck).h);
+      if (i < kids.length - 1) yCursor += Math.max(gapAfter(ck), gapAfter(kids[i + 1]));
+    });
+  };
+
+  let rootY = 40;
+  for (const rk of roots) {
+    place(rk, rootY);
+    rootY += (subH.get(rk) || szMap.get(rk).h) + ROOT_GAP;
   }
 
   if (toSave.length) api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: toSave }) });
