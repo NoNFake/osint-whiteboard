@@ -305,6 +305,7 @@
       <div class="sep"></div>
       <button class="act" id="actDorksCtx">Dorks with context</button>
       <button class="act" id="actAsUsername">Search as username</button>
+      <button class="act" id="actRegistries">Open registries</button>
     </div>
     <div class="sep"></div>
     <button class="act" id="actEdit">Edit text</button>
@@ -1489,9 +1490,15 @@ function openNodeCtx(node, x, y) {
     $("imgReverseBtn").onclick = async () => {
       hideMenus();
       const res = await api(`/api/nodes/${node.id}/image/reverse`, { method: "POST" });
+      const links = [
+        ...res.links,
+        { name: "PimEyes (manual upload)", url: "https://pimeyes.com/" },
+        { name: "FaceCheck.ID (manual upload)", url: "https://facecheck.id/" },
+        { name: "Search4Faces (manual upload)", url: "https://search4faces.com/" },
+      ];
       openModal(
-        `<strong>Reverse image search</strong>` +
-        `<div style="margin:10px 0">${res.links.map(l => `<div class="item" style="cursor:pointer" data-rev="${l.url}">${l.name}</div>`).join("")}</div>` +
+        `<strong>Reverse image &amp; face search</strong>` +
+        `<div style="margin:10px 0">${links.map(l => `<div class="item" style="cursor:pointer" data-rev="${esc(l.url)}">${esc(l.name)}</div>`).join("")}</div>` +
         `<div class="row" style="justify-content:flex-end;margin-bottom:0"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>`
       );
       $("modalBox").querySelectorAll("[data-rev]").forEach(el => {
@@ -1562,7 +1569,7 @@ function openNodeCtx(node, x, y) {
     }
   }
   $("urlQuick").style.display = (node.type === "profile_url" || node.type === "url") ? "block" : "none";
-  $("nameQuick").style.display = (node.type === "display_name" || node.type === "person") ? "block" : "none";
+  $("nameQuick").style.display = (node.type === "display_name" || node.type === "person" || node.type === "company") ? "block" : "none";
   $("actRemoveCluster").style.display = targetNodes.some(n => n.cluster_id) ? "block" : "none";
   $("subAddCluster").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
@@ -1700,8 +1707,8 @@ $("actAsUsername").onclick = async () => {
   const data = await api(`/api/name-variants?value=${encodeURIComponent(node.value)}`);
   const patterns = data.username_patterns || [];
   openModal(`
-    <strong>Username patterns: ${node.value}</strong>
-    <div style="margin:8px 0" id="upList">${patterns.map((p, i) => `<label style="display:block;margin-bottom:3px"><input type="checkbox" value="${p}" ${i < 4 ? "checked" : ""}> ${p}</label>`).join("") || '<span class="muted">no patterns</span>'}</div>
+    <strong>Username patterns: ${esc(node.value)}</strong>
+    <div style="margin:8px 0" id="upList">${patterns.map((p, i) => `<label style="display:block;margin-bottom:3px"><input type="checkbox" value="${esc(p)}" ${i < 4 ? "checked" : ""}> ${esc(p)}</label>`).join("") || '<span class="muted">no patterns</span>'}</div>
     <div class="row" style="justify-content:flex-end;margin-bottom:0">
       <button onclick="document.getElementById('modal').style.display='none'">Cancel</button>
       <button id="upAddBtn" class="primary">Add selected</button>
@@ -1722,6 +1729,25 @@ $("actAsUsername").onclick = async () => {
     }
     await loadCase();
   };
+};
+
+$("actRegistries").onclick = () => {
+  const node = ctxNode;
+  hideMenus();
+  const q = encodeURIComponent(node.value.trim());
+  const links = [
+    ["OpenCorporates", `https://opencorporates.com/companies?q=${q}`],
+    ["OCCRP Aleph", `https://aleph.occrp.org/search?q=${q}`],
+    ["OpenSanctions", `https://www.opensanctions.org/search/?q=${q}`],
+  ];
+  openModal(
+    `<strong>Open registries: ${esc(node.value)}</strong>` +
+    `<div style="margin:10px 0">${links.map(([n, u]) => `<div class="item" style="cursor:pointer" data-reg="${esc(u)}">${esc(n)}</div>`).join("")}</div>` +
+    `<div class="row" style="justify-content:flex-end;margin-bottom:0"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>`
+  );
+  $("modalBox").querySelectorAll("[data-reg]").forEach(el => {
+    el.onclick = () => window.open(el.dataset.reg, "_blank", "noopener,noreferrer");
+  });
 };
 $("actEdit").onclick = () => {
   const node = ctxNode;

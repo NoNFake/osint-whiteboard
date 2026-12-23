@@ -1,7 +1,0 @@
-{
-  "accepts": ["url", "image_url"],
-  "mode": "pure_osint",
-  "execution": "parallel",
-  "cache_ttl": 604800,
-  "timeout": 10
-}
