@@ -708,7 +708,8 @@ function smartCurve(a, b) {
   return `M ${x1} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2} ${y2}`;
 }
 
-const perfStats = { rn: 0, re: 0, mm: 0, api: 0 };
+const perfStats = { rn: 0, re: 0, mm: 0, api: 0, cause: "idle", causeAt: 0 };
+function markPerf(cause) { perfStats.cause = cause; perfStats.causeAt = performance.now(); }
 function renderEdges() {
   const _t0 = performance.now();
   edgesSvg.innerHTML = `<defs>
@@ -817,6 +818,7 @@ function attachDrag(el, kind, item) {
     }).filter(Boolean);
 
     let moved = false, raf = 0;
+    markPerf("drag");
     world.classList.add("dragging");
     el.setPointerCapture(e.pointerId);
     el.onpointermove = (ev) => {
@@ -958,6 +960,7 @@ function renderNodesAndTools() {
 }
 
 function renderAll() {
+  markPerf("renderAll");
   const _tn = performance.now();
   renderNodesAndTools();
   rebuildSizeCache();
@@ -1048,6 +1051,7 @@ $("undoDrawBtn").onclick = async () => {
 
 viewport.addEventListener("wheel", (e) => {
   e.preventDefault();
+  markPerf("wheel_zoom");
   cancelAnimationFrame(camAnim);
   const factor = Math.max(0.75, Math.min(1.32, Math.exp(-e.deltaY * 0.0022)));
   const nz = Math.max(0.08, Math.min(3.0, tvz * factor));
@@ -1060,6 +1064,7 @@ viewport.addEventListener("wheel", (e) => {
 viewport.addEventListener("pointerdown", (e) => {
   hideMenus();
   if (e.button === 1 || mode === "pan" || spaceDown || e.shiftKey) {
+    markPerf("pan");
     viewport.classList.add("panning");
     if (lerpRaf) { cancelAnimationFrame(lerpRaf); lerpRaf = 0; }
     const sx = e.clientX - vx, sy = e.clientY - vy;
@@ -1911,12 +1916,33 @@ function togglePerfHud(forceState) {
   perfOn = typeof forceState === "boolean" ? forceState : !perfOn;
   $("perfHud").classList.toggle("open", perfOn);
   if (perfOn && !perfRaf) {
-    let last = performance.now(), lastTxt = 0;
+    let last = performance.now(), lastTxt = 0, lastLog = 0;
     const pCanvas = $("phCanvas"), pCtx = pCanvas.getContext("2d");
     const loop = (now) => {
       if (!perfOn) { perfRaf = 0; return; }
       const dt = now - last; last = now;
       perfFrames.push(dt); if (perfFrames.length > 112) perfFrames.shift();
+      // Log jank frames (>24ms / <42 FPS) to perf.log, throttled to 4/sec
+      if (dt > 24 && now - lastLog > 250) {
+        lastLog = now;
+        const recentCause = (now - perfStats.causeAt < 600) ? perfStats.cause : "idle";
+        const body = JSON.stringify({
+          ts: new Date().toISOString(),
+          dt_ms: Number(dt.toFixed(1)),
+          fps: Math.round(1000 / Math.max(1, dt)),
+          cause: recentCause,
+          rn_ms: Number(perfStats.rn.toFixed(1)),
+          re_ms: Number(perfStats.re.toFixed(1)),
+          mm_ms: Number(perfStats.mm.toFixed(1)),
+          api_ms: Number(perfStats.api.toFixed(1)),
+          zoom: Number(vz.toFixed(2)),
+          dom: document.getElementsByTagName("*").length,
+          paths: edgesSvg.children.length,
+          nodes: state.nodes.length,
+          jobs: jobs.length,
+        });
+        navigator.sendBeacon?.("/api/perf/log", new Blob([body], { type: "application/json" }));
+      }
       // Draw frame-time sparkline (green <16.7ms, amber <33ms, red >33ms)
       pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
       perfFrames.forEach((ft, i) => {
