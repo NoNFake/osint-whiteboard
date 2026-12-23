@@ -35,8 +35,9 @@
     #viewport.pan { cursor:grab; }
     #viewport.panning { cursor:grabbing; }
     #viewport.draw { cursor:crosshair; }
-    #world { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; }
-    #edgesLayer, #drawingsLayer { position:absolute; left:0; top:0; overflow:visible; width:1px; height:1px; pointer-events:none; }
+    #world { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; will-change:transform; z-index:2; }
+    #edgesCanvas { position:fixed; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
+    #drawingsLayer { position:absolute; left:0; top:0; overflow:visible; width:1px; height:1px; pointer-events:none; }
     #drawingsLayer.eraser { pointer-events:stroke; }
     #drawingsLayer.eraser path { cursor:pointer; }
     #nodesLayer { position:absolute; left:0; top:0; }
@@ -164,7 +165,8 @@
       background:rgba(24,24,27,.94); border:1px solid var(--line); border-radius:8px;
       overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.45); cursor:crosshair;
     }
-    #minimap svg { width:100%; height:100%; display:block; }
+    #minimap canvas { width:100%; height:100%; display:block; }
+    #minimapVp { position:absolute; left:0; top:0; border:1px solid #6c8cd5; background:rgba(108,140,213,0.12); pointer-events:none; will-change:transform; }
     .tool-card.scan-card { width:418px; background:#0d0d0f; border-color:#3f3f46; }
     .scan-embed { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; color:#e4e4e7; margin-top:6px; }
     .scan-embed .sw-head { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:6px; gap:8px; }
@@ -187,8 +189,8 @@
 </head>
 <body>
   <div id="viewport">
+    <canvas id="edgesCanvas"></canvas>
     <div id="world">
-      <svg id="edgesLayer"></svg>
       <div id="nodesLayer"></div>
       <svg id="drawingsLayer"></svg>
     </div>
@@ -230,7 +232,7 @@
     <button id="exportBtn" title="Export MD">EXP</button>
   </div>
 
-  <div id="minimap" title="Click or drag to navigate"><svg id="minimapSvg"></svg></div>
+  <div id="minimap" title="Click or drag to navigate"><canvas id="minimapCanvas" width="190" height="124"></canvas><div id="minimapVp"></div></div>
   <div id="scanTip"></div>
   <div id="perfHud">
     <div class="ph-row"><strong>PERF DEBUG</strong><span id="phFps" style="color:#4ade80">-- FPS</span></div>
@@ -347,12 +349,9 @@ function startCamLerp() {
     vz += (tvz - vz) * k;
     const done = Math.abs(tvx - vx) < 0.2 && Math.abs(tvy - vy) < 0.2 && Math.abs(tvz - vz) < 0.001;
     if (done) { vx = tvx; vy = tvy; vz = tvz; }
-    world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
-    clearTimeout(lodTimer);
-    lodTimer = setTimeout(() => {
-      world.classList.toggle("lod-low", vz < 0.45);
-      if (perfOn) renderMinimap();
-    }, 120);
+    world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+    renderEdges();
+    updateMinimapViewport();
     lerpRaf = done ? 0 : requestAnimationFrame(tick);
   };
   lerpRaf = requestAnimationFrame(tick);
@@ -366,7 +365,16 @@ let posTimer = null, pendingPos = new Map();
 
 const $ = (id) => document.getElementById(id);
 const viewport = $("viewport"), world = $("world");
-const edgesSvg = $("edgesLayer"), nodesLayer = $("nodesLayer"), drawSvg = $("drawingsLayer");
+const edgesCanvas = $("edgesCanvas"), eCtx = edgesCanvas.getContext("2d");
+const nodesLayer = $("nodesLayer"), drawSvg = $("drawingsLayer");
+let lastEdgeCount = 0;
+function resizeEdgesCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  edgesCanvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+  edgesCanvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+}
+resizeEdgesCanvas();
+window.addEventListener("resize", () => { resizeEdgesCanvas(); renderEdges(); updateMinimapViewport(); });
 const status = (m) => { $("statusBar").textContent = m; };
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -382,32 +390,32 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
-let tfRaf = 0, lodTimer = 0;
+let tfRaf = 0;
 function applyTransform() {
   if (tfRaf) return;
   tfRaf = requestAnimationFrame(() => {
     tfRaf = 0;
-    // 2D translate+scale (no will-change bitmap lock) keeps zoomed-in text razor sharp with static dot-grid
-    world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
-    clearTimeout(lodTimer);
-    lodTimer = setTimeout(() => {
-      world.classList.toggle("lod-low", vz < 0.45);
-      if (perfOn) renderMinimap();
-    }, 120);
+    // O4: during active pan/zoom, ONLY touch GPU transform + viewport edges canvas + minimap div
+    world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+    renderEdges();
+    updateMinimapViewport();
   });
 }
 
 let minimapBounds = { minX: 0, minY: 0, scale: 1, padX: 0, padY: 0 };
 function renderMinimap() {
+  // O2: draw static nodes onto canvas ONLY when graph/selection actually changes
   const _tm = performance.now();
-  const svg = $("minimapSvg");
-  if (!svg) return;
+  const c = $("minimapCanvas");
+  if (!c) return;
+  const ctx = c.getContext("2d");
   const mw = 190, mh = 124;
+  ctx.clearRect(0, 0, mw, mh);
   const items = [
-    ...state.nodes.map(n => ({ x: n.x || 0, y: n.y || 0, w: 200, h: 48, col: selected.has(`node:${n.id}`) ? "#6366f1" : "#52525b" })),
+    ...state.nodes.map(n => ({ x: n.x || 0, y: n.y || 0, w: 200, h: 48, col: selected.has(`node:${n.id}`) ? "#6c8cd5" : "#52525b" })),
     ...visibleToolJobs().map(j => ({ x: j.x || 0, y: j.y || 0, w: 260, h: 110, col: "#3f3f46" })),
   ];
-  if (!items.length) { svg.innerHTML = ""; return; }
+  if (!items.length) { updateMinimapViewport(); return; }
   const minX = Math.min(...items.map(i => i.x)) - 60;
   const minY = Math.min(...items.map(i => i.y)) - 60;
   const maxX = Math.max(...items.map(i => i.x + i.w)) + 60;
@@ -417,12 +425,23 @@ function renderMinimap() {
   const padX = (mw - bw * scale) / 2, padY = (mh - bh * scale) / 2;
   minimapBounds = { minX, minY, scale, padX, padY };
 
-  const rects = items.map(i =>
-    `<rect x="${padX + (i.x - minX) * scale}" y="${padY + (i.y - minY) * scale}" width="${Math.max(3, i.w * scale)}" height="${Math.max(2, i.h * scale)}" rx="1" fill="${i.col}"/>`
-  ).join("");
+  for (const i of items) {
+    ctx.fillStyle = i.col;
+    ctx.fillRect(padX + (i.x - minX) * scale, padY + (i.y - minY) * scale, Math.max(3, i.w * scale), Math.max(2, i.h * scale));
+  }
+  updateMinimapViewport();
+  perfStats.mm = performance.now() - _tm;
+}
+
+function updateMinimapViewport() {
+  const _tm = performance.now();
+  const vp = $("minimapVp");
+  if (!vp) return;
+  const { minX, minY, scale, padX, padY } = minimapBounds;
   const vwx = (-vx) / vz, vwy = (-vy) / vz, vww = window.innerWidth / vz, vwh = window.innerHeight / vz;
-  const vpRect = `<rect x="${padX + (vwx - minX) * scale}" y="${padY + (vwy - minY) * scale}" width="${vww * scale}" height="${vwh * scale}" fill="rgba(99,102,241,0.12)" stroke="#6366f1" stroke-width="1"/>`;
-  svg.innerHTML = rects + vpRect;
+  vp.style.width = `${Math.max(4, vww * scale)}px`;
+  vp.style.height = `${Math.max(4, vwh * scale)}px`;
+  vp.style.transform = `translate3d(${padX + (vwx - minX) * scale}px, ${padY + (vwy - minY) * scale}px, 0)`;
   perfStats.mm = performance.now() - _tm;
 }
 
@@ -690,66 +709,58 @@ function getJobBox(id) {
   return { x: j.x || 0, y: j.y || 0, w: sz.w, h: sz.h };
 }
 
-function smartCurve(a, b) {
-  // Always exit horizontally when cards sit in different columns (prevents arrows piercing vertically through sibling cards)
+function edgeEndpoints(a, b) {
   const horzOverlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 20;
   if (horzOverlap) {
     const down = b.y >= a.y;
     const x1 = a.x + a.w / 2, y1 = down ? a.y + a.h : a.y;
     const x2 = b.x + b.w / 2, y2 = down ? b.y : b.y + b.h;
     const cy = Math.max(28, Math.abs(y2 - y1) * 0.45) * (down ? 1 : -1);
-    return `M ${x1} ${y1} C ${x1} ${y1 + cy}, ${x2} ${y2 - cy}, ${x2} ${y2}`;
+    return { x1, y1, cx1: x1, cy1: y1 + cy, cx2: x2, cy2: y2 - cy, x2, y2 };
   }
   const right = (b.x + b.w / 2) >= (a.x + a.w / 2);
   const x1 = right ? a.x + a.w : a.x, y1 = a.y + a.h / 2;
   const x2 = right ? b.x : b.x + b.w, y2 = b.y + b.h / 2;
   const k = Math.max(44, Math.min(180, Math.abs(x2 - x1) * 0.46)) * (right ? 1 : -1);
-  return `M ${x1} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2} ${y2}`;
+  return { x1, y1, cx1: x1 + k, cy1: y1, cx2: x2 - k, cy2: y2, x2, y2 };
 }
 
 const perfStats = { rn: 0, re: 0, mm: 0, api: 0, cause: "idle", causeAt: 0 };
 function markPerf(cause) { perfStats.cause = cause; perfStats.causeAt = performance.now(); }
+
 function renderEdges() {
+  // O1: viewport-sized Canvas2D outside #world, batched by style (3 strokes total instead of 165 SVG paths)
   const _t0 = performance.now();
-  edgesSvg.innerHTML = `<defs>
-    <marker id="wbArr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-      <path d="M0,0.5 L6,3.5 L0,6.5" fill="none" stroke="#52525b" stroke-width="1.2"/>
-    </marker>
-    <marker id="wbArrHi" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-      <path d="M0,0.5 L6,3.5 L0,6.5" fill="none" stroke="#6c8cd5" stroke-width="1.3"/>
-    </marker>
-  </defs>`;
+  const dpr = window.devicePixelRatio || 1;
+  eCtx.setTransform(1, 0, 0, 1, 0, 0);
+  eCtx.clearRect(0, 0, edgesCanvas.width, edgesCanvas.height);
+  eCtx.setTransform(dpr * vz, 0, 0, dpr * vz, dpr * vx, dpr * vy);
+
+  const vMinX = (-vx) / vz - 120, vMinY = (-vy) / vz - 120;
+  const vMaxX = (window.innerWidth - vx) / vz + 120, vMaxY = (window.innerHeight - vy) / vz + 120;
+  const inView = (a, b) =>
+    Math.max(a.x + a.w, b.x + b.w) >= vMinX && Math.min(a.x, b.x) <= vMaxX &&
+    Math.max(a.y + a.h, b.y + b.h) >= vMinY && Math.min(a.y, b.y) <= vMaxY;
+
+  const solid = [], dashed = [], hiSolid = [], hiDashed = [];
   const toolJobs = visibleToolJobs();
   const jobIds = new Set(toolJobs.map(j => j.id));
 
   for (const j of toolJobs) {
     const src = getNodeBox(j.node_id);
     const jb = getJobBox(j.id);
-    const jSel = selected.has(`node:${j.node_id}`) || selected.has(`job:${j.id}`);
-    if (src && jb) {
-      edgesSvg.appendChild(svgEl("path", {
-        d: smartCurve(src, jb),
-        fill: "none",
-        stroke: jSel ? "#6c8cd5" : "#52525b",
-        "stroke-width": jSel ? 1.6 : 1.2,
-        "marker-end": jSel ? "url(#wbArrHi)" : "url(#wbArr)",
-      }));
+    if (src && jb && inView(src, jb)) {
+      const seg = edgeEndpoints(src, jb);
+      (selected.has(`node:${j.node_id}`) || selected.has(`job:${j.id}`) ? hiSolid : solid).push(seg);
     }
     if (!jb || collapsedJobs.has(j.id)) continue;
     for (const ch of state.nodes) {
       if (ch.created_by_job_id !== j.id) continue;
       if (searchFilter && !searchFilter.has(ch.id)) continue;
       const cb = getNodeBox(ch.id);
-      if (!cb) continue;
-      const hi = selected.has(`job:${j.id}`) || selected.has(`node:${ch.id}`);
-      edgesSvg.appendChild(svgEl("path", {
-        d: smartCurve(jb, cb),
-        fill: "none",
-        stroke: hi ? "#6c8cd5" : "rgba(108,140,213,0.52)",
-        "stroke-width": hi ? 1.5 : 1.15,
-        "stroke-dasharray": "4 4",
-        "marker-end": "url(#wbArrHi)",
-      }));
+      if (!cb || !inView(jb, cb)) continue;
+      const seg = edgeEndpoints(jb, cb);
+      (selected.has(`job:${j.id}`) || selected.has(`node:${ch.id}`) ? hiDashed : dashed).push(seg);
     }
   }
 
@@ -758,16 +769,39 @@ function renderEdges() {
     if (e.created_by_job_id && jobIds.has(e.created_by_job_id)) continue;
     if (searchFilter && (!searchFilter.has(e.source_id) || !searchFilter.has(e.target_id))) continue;
     const s = getNodeBox(e.source_id), t = getNodeBox(e.target_id);
-    if (!s || !t) continue;
-    const hi = selected.has(`node:${e.source_id}`) || selected.has(`node:${e.target_id}`);
-    edgesSvg.appendChild(svgEl("path", {
-      d: smartCurve(s, t),
-      fill: "none",
-      stroke: hi ? "#6c8cd5" : (e.edge_type === "SAME_AS" ? "#e4e4e7" : e.edge_type === "same_avatar" ? "#6c8cd5" : "#52525b"),
-      "stroke-width": hi || e.edge_type === "SAME_AS" || e.edge_type === "same_avatar" ? 1.7 : 1.2,
-      "marker-end": hi || e.edge_type === "same_avatar" ? "url(#wbArrHi)" : "url(#wbArr)",
-    }));
+    if (!s || !t || !inView(s, t)) continue;
+    const seg = edgeEndpoints(s, t);
+    (selected.has(`node:${e.source_id}`) || selected.has(`node:${e.target_id}`) || e.edge_type === "same_avatar" ? hiSolid : solid).push(seg);
   }
+
+  const drawArrows = vz >= 0.4;
+  const strokeBatch = (segs, color, width, dash) => {
+    if (!segs.length) return;
+    eCtx.beginPath();
+    eCtx.strokeStyle = color;
+    eCtx.lineWidth = width;
+    eCtx.setLineDash(dash && drawArrows ? [4, 4] : []);
+    for (const s of segs) {
+      eCtx.moveTo(s.x1, s.y1);
+      eCtx.bezierCurveTo(s.cx1, s.cy1, s.cx2, s.cy2, s.x2, s.y2);
+      if (drawArrows) {
+        const ang = Math.atan2(s.y2 - s.cy2, s.x2 - s.cx2);
+        const len = 6;
+        eCtx.moveTo(s.x2 - len * Math.cos(ang - 0.5), s.y2 - len * Math.sin(ang - 0.5));
+        eCtx.lineTo(s.x2, s.y2);
+        eCtx.lineTo(s.x2 - len * Math.cos(ang + 0.5), s.y2 - len * Math.sin(ang + 0.5));
+      }
+    }
+    eCtx.stroke();
+  };
+
+  strokeBatch(solid, "#52525b", 1.2, false);
+  strokeBatch(dashed, "rgba(108,140,213,0.52)", 1.15, true);
+  strokeBatch(hiSolid, "#6c8cd5", 1.7, false);
+  strokeBatch(hiDashed, "#6c8cd5", 1.5, true);
+  eCtx.setLineDash([]);
+
+  lastEdgeCount = solid.length + dashed.length + hiSolid.length + hiDashed.length;
   perfStats.re = performance.now() - _t0;
 }
 
@@ -1936,7 +1970,7 @@ function togglePerfHud(forceState) {
           api_ms: Number(perfStats.api.toFixed(1)),
           zoom: Number(vz.toFixed(2)),
           dom: document.getElementsByTagName("*").length,
-          paths: edgesSvg.children.length,
+          paths: lastEdgeCount,
           nodes: state.nodes.length,
           jobs: jobs.length,
         });
@@ -1964,7 +1998,7 @@ function togglePerfHud(forceState) {
         } else {
           $("phMem").textContent = "n/a (Chromium only)";
         }
-        $("phDom").textContent = `${document.getElementsByTagName("*").length} / ${edgesSvg.children.length}`;
+        $("phDom").textContent = `${document.getElementsByTagName("*").length} / ${lastEdgeCount}`;
         $("phGraph").textContent = `${state.nodes.length}n / ${jobs.length}j · z=${vz.toFixed(2)}`;
         $("phRN").textContent = `${perfStats.rn.toFixed(1)} ms`;
         $("phRE").textContent = `${perfStats.re.toFixed(1)} ms`;
