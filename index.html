@@ -777,7 +777,7 @@ function autoLayout(force = false, onlyMissing = false) {
   }
 
   // Build spanning tree (children sorted by confidence then id) and measure subtree heights
-  const GAP_X_TREE = 140, LEAF_GAP = 16, BRANCH_GAP = 56, ROOT_GAP = 96;
+  const GAP_X_TREE = 180, LEAF_GAP = 14, BRANCH_GAP = 72, ROOT_GAP = 120;
   const itemByKey = new Map();
   const childrenOf = new Map();
   const szMap = new Map();
@@ -911,18 +911,12 @@ function getJobBox(id) {
 }
 
 function edgeEndpoints(a, b) {
-  const horzOverlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 20;
-  if (horzOverlap) {
-    const down = b.y >= a.y;
-    const x1 = a.x + a.w / 2, y1 = down ? a.y + a.h : a.y;
-    const x2 = b.x + b.w / 2, y2 = down ? b.y : b.y + b.h;
-    const cy = Math.max(28, Math.abs(y2 - y1) * 0.45) * (down ? 1 : -1);
-    return { x1, y1, cx1: x1, cy1: y1 + cy, cx2: x2, cy2: y2 - cy, x2, y2 };
-  }
   const right = (b.x + b.w / 2) >= (a.x + a.w / 2);
   const x1 = right ? a.x + a.w : a.x, y1 = a.y + a.h / 2;
   const x2 = right ? b.x : b.x + b.w, y2 = b.y + b.h / 2;
-  const k = Math.max(44, Math.min(180, Math.abs(x2 - x1) * 0.46)) * (right ? 1 : -1);
+  const dx = Math.abs(x2 - x1);
+  // Subtle fan curves instead of heavy S-curves so sibling edges don't braid together
+  const k = Math.max(24, Math.min(72, dx * 0.28)) * (right ? 1 : -1);
   return { x1, y1, cx1: x1 + k, cy1: y1, cx2: x2 - k, cy2: y2, x2, y2 };
 }
 
@@ -996,10 +990,10 @@ function renderEdges() {
     eCtx.stroke();
   };
 
-  strokeBatch(solid, "#52525b", 1.2, false);
-  strokeBatch(dashed, "rgba(108,140,213,0.52)", 1.15, true);
-  strokeBatch(hiSolid, "#6c8cd5", 1.7, false);
-  strokeBatch(hiDashed, "#6c8cd5", 1.5, true);
+  strokeBatch(solid, "rgba(161,161,170,0.22)", 0.9, false);
+  strokeBatch(dashed, "rgba(108,140,213,0.28)", 0.9, false);
+  strokeBatch(hiSolid, "#6c8cd5", 1.5, false);
+  strokeBatch(hiDashed, "#6c8cd5", 1.35, true);
   eCtx.setLineDash([]);
 
   lastEdgeCount = solid.length + dashed.length + hiSolid.length + hiDashed.length;
