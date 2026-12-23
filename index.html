@@ -35,7 +35,7 @@
     #viewport.pan { cursor:grab; }
     #viewport.panning { cursor:grabbing; }
     #viewport.draw { cursor:crosshair; }
-    #world { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; will-change:transform; }
+    #world { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; }
     #edgesLayer, #drawingsLayer { position:absolute; left:0; top:0; overflow:visible; width:1px; height:1px; pointer-events:none; }
     #drawingsLayer.eraser { pointer-events:stroke; }
     #drawingsLayer.eraser path { cursor:pointer; }
@@ -367,11 +367,11 @@ function applyTransform() {
   if (tfRaf) return;
   tfRaf = requestAnimationFrame(() => {
     tfRaf = 0;
-    // Only mutate transform (pure compositor op, 0 layout/repaint of dot grid or cards)
-    world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+    // 2D translate+scale (no will-change bitmap lock) keeps zoomed-in text razor sharp with static dot-grid
+    world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
     clearTimeout(lodTimer);
     lodTimer = setTimeout(() => {
-      world.classList.toggle("lod-low", vz < 0.5);
+      world.classList.toggle("lod-low", vz < 0.45);
       if (perfOn) renderMinimap();
     }, 120);
   });
@@ -1028,8 +1028,9 @@ $("undoDrawBtn").onclick = async () => {
 
 viewport.addEventListener("wheel", (e) => {
   e.preventDefault();
-  const factor = e.deltaY < 0 ? 1.1 : 0.91;
-  const nz = Math.max(0.25, Math.min(2.5, vz * factor));
+  // Smooth proportional zoom: gentle for trackpad, responsive for strong wheel ticks
+  const factor = Math.max(0.78, Math.min(1.28, Math.exp(-e.deltaY * 0.0018)));
+  const nz = Math.max(0.08, Math.min(3.0, vz * factor));
   vx = e.clientX - (e.clientX - vx) * (nz / vz);
   vy = e.clientY - (e.clientY - vy) * (nz / vz);
   vz = nz;
@@ -1038,7 +1039,7 @@ viewport.addEventListener("wheel", (e) => {
 
 viewport.addEventListener("pointerdown", (e) => {
   hideMenus();
-  if (e.button === 1 || mode === "pan" || spaceDown) {
+  if (e.button === 1 || mode === "pan" || spaceDown || e.shiftKey) {
     viewport.classList.add("panning");
     const sx = e.clientX - vx, sy = e.clientY - vy;
     const move = (ev) => { vx = ev.clientX - sx; vy = ev.clientY - sy; applyTransform(); };
@@ -1566,7 +1567,7 @@ $("fitBtn").onclick = () => {
   const xs = state.nodes.map(n => n.x || 0), ys = state.nodes.map(n => n.y || 0);
   const minX = Math.min(...xs), maxX = Math.max(...xs) + 260;
   const minY = Math.min(...ys), maxY = Math.max(...ys) + 120;
-  vz = Math.max(0.3, Math.min(1.2, Math.min((window.innerWidth - 360) / (maxX - minX + 80), (window.innerHeight - 100) / (maxY - minY + 80))));
+  vz = Math.max(0.08, Math.min(1.2, Math.min((window.innerWidth - 360) / (maxX - minX + 80), (window.innerHeight - 100) / (maxY - minY + 80))));
   vx = 300 - minX * vz; vy = 50 - minY * vz;
   applyTransform();
 };
