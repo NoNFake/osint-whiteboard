@@ -962,6 +962,8 @@ function attachDrag(el, kind, item) {
     updateSelectionUI();
 
     const startX = e.clientX, startY = e.clientY;
+    const startVx = vx, startVy = vy;
+    let lastCX = startX, lastCY = startY;
     const group = [...selected].map(k => {
       const [gk, gidStr] = k.split(":");
       const gid = Number(gidStr);
@@ -970,12 +972,10 @@ function attachDrag(el, kind, item) {
       return obj && dom ? { kind: gk, obj, dom, ox: obj.x || 0, oy: obj.y || 0, opinned: !!obj.pinned } : null;
     }).filter(Boolean);
 
-    let moved = false, raf = 0;
-    markPerf("drag");
-    world.classList.add("dragging");
-    el.setPointerCapture(e.pointerId);
-    el.onpointermove = (ev) => {
-      const dx = (ev.clientX - startX) / vz, dy = (ev.clientY - startY) / vz;
+    let moved = false, raf = 0, panRaf = 0;
+    const applyDragPos = () => {
+      const dx = (lastCX - startX - (vx - startVx)) / vz;
+      const dy = (lastCY - startY - (vy - startVy)) / vz;
       if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
       for (const g of group) {
         g.obj.x = g.ox + dx; g.obj.y = g.oy + dy; g.obj.pinned = 1;
@@ -983,8 +983,36 @@ function attachDrag(el, kind, item) {
       }
       if (!raf) raf = requestAnimationFrame(() => { renderEdges(); raf = 0; });
     };
+    const panLoop = () => {
+      const EDGE = 64, MAX = 16;
+      const lp = $("leftPanel");
+      const leftEdge = lp && !lp.classList.contains("collapsed") ? lp.offsetWidth : 0;
+      let px = 0, py = 0;
+      if (lastCX < leftEdge + EDGE) px = Math.min(MAX, ((leftEdge + EDGE - lastCX) / EDGE) * MAX);
+      else if (lastCX > window.innerWidth - EDGE) px = -Math.min(MAX, ((lastCX - (window.innerWidth - EDGE)) / EDGE) * MAX);
+      if (lastCY < EDGE) py = Math.min(MAX, ((EDGE - lastCY) / EDGE) * MAX);
+      else if (lastCY > window.innerHeight - EDGE) py = -Math.min(MAX, ((lastCY - (window.innerHeight - EDGE)) / EDGE) * MAX);
+      if (px !== 0 || py !== 0) {
+        vx += px; vy += py;
+        syncCamTarget();
+        applyDragPos();
+        applyTransform();
+        panRaf = requestAnimationFrame(panLoop);
+      } else {
+        panRaf = 0;
+      }
+    };
+    markPerf("drag");
+    world.classList.add("dragging");
+    el.setPointerCapture(e.pointerId);
+    el.onpointermove = (ev) => {
+      lastCX = ev.clientX; lastCY = ev.clientY;
+      applyDragPos();
+      if (!panRaf) panRaf = requestAnimationFrame(panLoop);
+    };
     el.onpointerup = () => {
       world.classList.remove("dragging");
+      if (panRaf) { cancelAnimationFrame(panRaf); panRaf = 0; }
       el.onpointermove = null; el.onpointerup = null;
       if (moved) {
         undoStack.push({
