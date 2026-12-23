@@ -165,6 +165,10 @@ class Database:
             await self.conn.execute("ALTER TABLE nodes ADD COLUMN meta_json TEXT")
         except aiosqlite.OperationalError:
             pass
+        try:
+            await self.conn.execute("ALTER TABLE cases ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        except aiosqlite.OperationalError:
+            pass
         await self.conn.commit()
 
     async def close(self) -> None:
@@ -543,8 +547,19 @@ class Database:
         return cur.rowcount > 0
 
     async def list_cases(self) -> list[dict[str, Any]]:
-        rows = await (await self.db.execute("SELECT * FROM cases ORDER BY id DESC")).fetchall()
+        rows = await (await self.db.execute("SELECT * FROM cases ORDER BY pinned DESC, id DESC")).fetchall()
         return [dict(r) for r in rows]
+
+    async def set_case_pinned(self, case_id: int, pinned: bool) -> dict[str, Any] | None:
+        await self.db.execute("UPDATE cases SET pinned = ? WHERE id = ?", (1 if pinned else 0, case_id))
+        await self.db.commit()
+        row = await (await self.db.execute("SELECT * FROM cases WHERE id = ?", (case_id,))).fetchone()
+        return dict(row) if row else None
+
+    async def delete_case(self, case_id: int) -> bool:
+        cur = await self.db.execute("DELETE FROM cases WHERE id = ?", (case_id,))
+        await self.db.commit()
+        return cur.rowcount > 0
 
     async def get_graph(self, case_id: int) -> dict[str, Any]:
         nodes = [dict(r) for r in await (await self.db.execute("SELECT * FROM nodes WHERE case_id = ? ORDER BY id", (case_id,))).fetchall()]
