@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from core.db import Database
 from core.ioc import extract_iocs
+from core.norm import generate_name_variants, generate_username_patterns
 from core.runner import ToolRunner
 from core.sse import EventBus
 
@@ -142,6 +143,14 @@ async def list_cases() -> list[dict[str, Any]]:
 @app.get("/api/tools")
 async def list_tools() -> list[dict[str, Any]]:
     return runner.list_tools()
+
+
+@app.get("/api/name-variants")
+async def name_variants(value: str) -> dict[str, list[str]]:
+    return {
+        "variants": generate_name_variants(value),
+        "username_patterns": generate_username_patterns(value),
+    }
 
 
 @app.post("/api/cases")
