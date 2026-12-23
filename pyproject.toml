@@ -2,7 +2,7 @@
 name = "osint-whiteboard"
 version = "0.1.0"
 description = "Add your description here"
-readme = { file = "README", content-type = "text/plain" }
+readme = "README.md"
 authors = [
     { name = "yurii", email = "uraklimek@gmail.com" }
 ]

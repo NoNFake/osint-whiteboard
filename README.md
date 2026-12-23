@@ -49,7 +49,7 @@ OSINT_DEBUG=1 uv run uvicorn api:app --reload --timeout-graceful-shutdown 1
 ## Optional System Tools & BYOK Keys
 
 - **CLI tools:** `exiftool`, `tesseract` (used by `Metadata & OCR` on `image` nodes), `rg` (for `local_dumps`), `uvx` (for `maigret`)
-- **BYOK env vars** (in `.env`, ignored by git): `SHODAN_API_KEY`, `CENSYS_API_ID`, `CENSYS_API_SECRET`, `LEAKS_API_KEY`, `TGSTAT_TOKEN`
+- **BYOK env vars** (in `.env`, ignored by git): `SHODAN_API_KEY`, `CENSYS_API_TOKEN`, `LEAKS_API_KEY`, `LEAKS_API_URL`, `TGSTAT_TOKEN`
 
 ## Project Layout
 
