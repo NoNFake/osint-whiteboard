@@ -156,6 +156,16 @@
     .job-target { font-size:10px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
     .job-acts { display:flex; gap:3px; flex-shrink:0; }
     .job-acts button { padding:1px 5px; font-size:9px; border-radius:3px; }
+    .layers-tree { max-height:240px; overflow:auto; margin-bottom:6px; border:1px solid var(--line); border-radius:6px; background:#0d0d0f; padding:3px; }
+    .layer-row { display:flex; align-items:center; gap:4px; height:22px; padding-right:6px; border-radius:4px; cursor:pointer; user-select:none; color:#d4d4d8; font-size:11px; white-space:nowrap; overflow:hidden; }
+    .layer-row:hover { background:#1f1f24; }
+    .layer-row.selected { background:rgba(108,140,213,.22); color:#fafafa; }
+    .layer-chev { width:12px; text-align:center; color:var(--muted); font-size:9px; flex-shrink:0; }
+    .layer-chev:hover { color:#fafafa; }
+    .layer-dot { width:6px; height:6px; border-radius:2px; flex-shrink:0; }
+    .layer-dot.job { border-radius:50%; }
+    .layer-lbl { flex:1; overflow:hidden; text-overflow:ellipsis; }
+    .layer-type { font-size:9px; color:var(--muted); flex-shrink:0; text-transform:uppercase; }
     #caseList { max-height:130px; overflow:auto; margin-bottom:8px; }
     #searchResults { max-height:160px; overflow:auto; margin-bottom:4px; }
     .search-hit { padding:4px 7px; border:1px solid var(--line); border-radius:4px; margin-bottom:3px; cursor:pointer; background:#0f0f12; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
@@ -209,6 +219,9 @@
     <div id="caseList"></div>
     <input id="searchBox" placeholder="Search & zoom to node..." style="width:100%;margin-bottom:4px" />
     <div id="searchResults"></div>
+
+    <h4>Layers</h4>
+    <div id="layersTree" class="layers-tree"></div>
 
     <h4>Edge Filters</h4>
     <div id="edgeFilters"></div>
@@ -359,7 +372,7 @@ function startCamLerp() {
 let ctxNode = null, ctxJob = null, connectSource = null, searchFilter = null;
 let selected = new Set(); // "node:<id>" | "job:<id>"
 let undoStack = []; // snapshots of deleted nodes + edges for Ctrl+Z
-let collapsedJobs = new Set(), toolTab = {}; // job_id -> "struct"|"raw"
+let collapsedJobs = new Set(), collapsedLayers = new Set(), toolTab = {}; // job_id -> "struct"|"raw"
 let lastCanvasPos = { x: 80, y: 80 };
 let posTimer = null, pendingPos = new Map();
 
@@ -498,7 +511,34 @@ function updateSelectionUI() {
   nodesLayer.querySelectorAll(".tool-card").forEach(el => {
     el.classList.toggle("selected", selected.has(`job:${el.dataset.jobId}`));
   });
+  const lt = $("layersTree");
+  if (lt) lt.querySelectorAll(".layer-row").forEach(el => {
+    el.classList.toggle("selected", selected.has(el.dataset.key));
+  });
   if (selected.size > 0) status(`${selected.size} selected`);
+}
+
+function focusJob(jobId) {
+  const j = jobs.find(x => x.id === jobId);
+  if (!j) return;
+  cancelAnimationFrame(camAnim);
+  const startX = vx, startY = vy, startZ = vz;
+  const targetZ = 1.05;
+  const targetX = window.innerWidth / 2 - ((j.x || 0) + 130) * targetZ;
+  const targetY = window.innerHeight / 2 - ((j.y || 0) + 60) * targetZ;
+  const t0 = performance.now(), dur = 340;
+  status(`focused: ${j.tool} #${j.id}`);
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    const e = 1 - Math.pow(1 - p, 3);
+    vx = startX + (targetX - startX) * e;
+    vy = startY + (targetY - startY) * e;
+    vz = startZ + (targetZ - startZ) * e;
+    syncCamTarget();
+    applyTransform();
+    if (p < 1) camAnim = requestAnimationFrame(step);
+  };
+  camAnim = requestAnimationFrame(step);
 }
 
 function screenToWorld(cx, cy) {
@@ -588,12 +628,25 @@ function autoLayout(force = false, onlyMissing = false) {
   // Compute strict BFS depth: root node (0) -> job (1) -> found node (2) -> next job (3) -> ...
   const depth = new Map();
   const parentOf = new Map();
+  const jobNodeSet = new Set(state.nodes.filter(n => n.created_by_job_id && jobById.has(n.created_by_job_id)).map(n => n.id));
+  const incomingParent = new Map();
+  for (const e of state.edges || []) {
+    if (e.source_id !== e.target_id && !incomingParent.has(e.target_id) && nodeById.has(e.source_id)) {
+      incomingParent.set(e.target_id, e.source_id);
+    }
+  }
   const queue = [];
   for (const n of state.nodes) {
-    if (!n.created_by_job_id || !jobById.has(n.created_by_job_id)) {
+    if (!jobNodeSet.has(n.id) && !incomingParent.has(n.id)) {
       depth.set(`node:${n.id}`, 0);
       queue.push({ kind: "node", obj: n, d: 0 });
     }
+  }
+  // Fallback for pure cycles with no roots
+  if (!queue.length && state.nodes.length) {
+    const first = state.nodes[0];
+    depth.set(`node:${first.id}`, 0);
+    queue.push({ kind: "node", obj: first, d: 0 });
   }
   while (queue.length) {
     const { kind, obj, d } = queue.shift();
@@ -605,6 +658,15 @@ function autoLayout(force = false, onlyMissing = false) {
           depth.set(k, d + 1);
           parentOf.set(k, `node:${obj.id}`);
           queue.push({ kind: "job", obj: j, d: d + 1 });
+        }
+      }
+      for (const ch of state.nodes) {
+        if (jobNodeSet.has(ch.id) || incomingParent.get(ch.id) !== obj.id) continue;
+        const k = `node:${ch.id}`;
+        if (!depth.has(k)) {
+          depth.set(k, d + 1);
+          parentOf.set(k, `node:${obj.id}`);
+          queue.push({ kind: "node", obj: ch, d: d + 1 });
         }
       }
     } else {
@@ -619,20 +681,66 @@ function autoLayout(force = false, onlyMissing = false) {
       }
     }
   }
+  // Any disconnected leftovers (still not visited)
+  for (const n of state.nodes) {
+    const k = `node:${n.id}`;
+    if (!depth.has(k)) depth.set(k, 0);
+  }
+  for (const j of toolJobs) {
+    const k = `job:${j.id}`;
+    if (!depth.has(k)) depth.set(k, (depth.get(`node:${j.node_id}`) ?? 0) + 1);
+  }
 
   // Group into strict left-to-right columns by depth
   const cols = new Map();
+  const szMap = new Map();
   const addToCol = (kind, obj) => {
     const k = `${kind}:${obj.id}`;
     const d = depth.get(k) ?? 0;
+    const sz = kind === "job" ? jobSize(obj.id) : nodeSize(obj.id);
+    szMap.set(k, sz);
     if (!cols.has(d)) cols.set(d, []);
-    cols.get(d).push({ kind, obj, key: k, sz: kind === "job" ? jobSize(obj.id) : nodeSize(obj.id) });
+    cols.get(d).push({ kind, obj, key: k, sz });
   };
   state.nodes.forEach(n => addToCol("node", n));
   toolJobs.forEach(j => addToCol("job", j));
 
+  // Track occupied rectangles so nothing overlaps pinned/existing cards
+  const PAD = 12;
+  const occupied = [];
+  const fixedKeys = new Set();
+  for (const d of cols.keys()) {
+    for (const it of cols.get(d)) {
+      const hasPos = it.obj.x != null && it.obj.y != null;
+      const keep = !force && hasPos && (onlyMissing || it.obj.pinned);
+      if (keep) {
+        fixedKeys.add(it.key);
+        occupied.push({ x: it.obj.x, y: it.obj.y, w: it.sz.w, h: it.sz.h });
+      }
+    }
+  }
+  const hitsAny = (x, y, w, h) => occupied.some(r =>
+    x < r.x + r.w + PAD && x + w + PAD > r.x && y < r.y + r.h + PAD && y + h + PAD > r.y
+  );
+  const findFreeSlot = (prefX, prefY, w, h, minX) => {
+    let x = Math.max(minX, prefX), y = prefY;
+    if (!hitsAny(x, y, w, h)) return { x, y };
+    for (let step = 1; step <= 40; step++) {
+      const dy = step * (h + GAP_Y);
+      if (!hitsAny(x, prefY + dy, w, h)) return { x, y: prefY + dy };
+      if (!hitsAny(x, prefY - dy, w, h)) return { x, y: prefY - dy };
+    }
+    // Fall back to stepping right into clean space
+    for (let col = 1; col <= 20; col++) {
+      const tx = x + col * (w + GAP_X);
+      if (!hitsAny(tx, prefY, w, h)) return { x: tx, y: prefY };
+    }
+    return { x, y: prefY };
+  };
+
   const sortedDepths = [...cols.keys()].sort((a, b) => a - b);
   const posY = new Map();
+  const placedBox = new Map();
   let colX = 40;
   let maxColH = 0;
 
@@ -645,7 +753,6 @@ function autoLayout(force = false, onlyMissing = false) {
 
   for (const d of sortedDepths) {
     const items = cols.get(d);
-    // Keep branches ordered by their parent's Y (minimizes edge crossings), then confidence (high first)
     items.sort((a, b) => {
       const pa = posY.get(parentOf.get(a.key)) ?? 0;
       const pb = posY.get(parentOf.get(b.key)) ?? 0;
@@ -662,15 +769,21 @@ function autoLayout(force = false, onlyMissing = false) {
     let colW = 0;
     for (const it of items) {
       colW = Math.max(colW, it.sz.w);
-      const needsMove = force || it.obj.x == null || it.obj.y == null || (!onlyMissing && !it.obj.pinned);
-      if (needsMove) {
-        it.obj.x = colX;
-        it.obj.y = y;
+      const pk = parentOf.get(it.key);
+      const pBox = pk ? placedBox.get(pk) : null;
+      const minX = pBox ? pBox.x + pBox.w + GAP_X : 40;
+      if (!fixedKeys.has(it.key)) {
+        const slot = findFreeSlot(Math.max(colX, minX), y, it.sz.w, it.sz.h, minX);
+        it.obj.x = slot.x;
+        it.obj.y = slot.y;
         it.obj.pinned = 0;
-        toSave.push({ kind: it.kind, id: it.obj.id, x: colX, y, pinned: false });
+        occupied.push({ x: slot.x, y: slot.y, w: it.sz.w, h: it.sz.h });
+        toSave.push({ kind: it.kind, id: it.obj.id, x: slot.x, y: slot.y, pinned: false });
+        y = slot.y + it.sz.h + GAP_Y;
       }
-      posY.set(it.key, (it.obj.y ?? y) + it.sz.h / 2);
-      y += it.sz.h + GAP_Y;
+      const bx = it.obj.x ?? colX, by = it.obj.y ?? y;
+      placedBox.set(it.key, { x: bx, y: by, w: it.sz.w, h: it.sz.h });
+      posY.set(it.key, by + it.sz.h / 2);
     }
     colX += colW + GAP_X;
   }
@@ -924,7 +1037,7 @@ function renderNodesAndTools() {
     el.oncontextmenu = (e) => {
       e.preventDefault(); e.stopPropagation();
       const k = `node:${n.id}`;
-      if (!selected.has(k)) { selected.clear(); selected.add(k); applySelectionClasses(); }
+      if (!selected.has(k)) { selected.clear(); selected.add(k); updateSelectionUI(); }
       openNodeCtx(n, e.clientX, e.clientY);
     };
     el.onclick = async (e) => {
@@ -1011,7 +1124,103 @@ function renderAll() {
   applyTransform();
 }
 
+function renderLayersTree() {
+  const host = $("layersTree");
+  if (!host) return;
+  const toolJobs = visibleToolJobs();
+  const jobById = new Map(toolJobs.map(j => [j.id, j]));
+  const jobsByNode = new Map();
+  const nodesByJob = new Map();
+  for (const j of toolJobs) {
+    if (!jobsByNode.has(j.node_id)) jobsByNode.set(j.node_id, []);
+    jobsByNode.get(j.node_id).push(j);
+  }
+  for (const n of state.nodes) {
+    if (n.created_by_job_id && jobById.has(n.created_by_job_id)) {
+      if (!nodesByJob.has(n.created_by_job_id)) nodesByJob.set(n.created_by_job_id, []);
+      nodesByJob.get(n.created_by_job_id).push(n);
+    }
+  }
+  const roots = state.nodes.filter(n => !n.created_by_job_id || !jobById.has(n.created_by_job_id));
+  const confCol = (c) => c === "high" ? "#4ade80" : c === "low" ? "#fbbf24" : "#71717a";
+  const rows = [];
+  const seen = new Set();
+  const walkNode = (n, d) => {
+    const k = `node:${n.id}`;
+    if (seen.has(k) || d > 12) return;
+    seen.add(k);
+    const chJobs = jobsByNode.get(n.id) || [];
+    const hasCh = chJobs.length > 0;
+    const folded = collapsedLayers.has(k);
+    rows.push({ kind: "node", obj: n, key: k, d, hasCh, folded, dot: confCol((n.confidence || "medium").toLowerCase()), lbl: n.label || n.value, tag: n.type });
+    if (hasCh && !folded) for (const j of chJobs) walkJob(j, d + 1);
+  };
+  const walkJob = (j, d) => {
+    const k = `job:${j.id}`;
+    if (seen.has(k) || d > 12) return;
+    seen.add(k);
+    const chNodes = nodesByJob.get(j.id) || [];
+    const hasCh = chNodes.length > 0;
+    const folded = collapsedLayers.has(k);
+    const rs = j.result_status || j.status;
+    const dot = rs === "found" ? "#4ade80" : j.status === "error" ? "#f87171" : rs === "unknown" ? "#fbbf24" : "#52525b";
+    rows.push({ kind: "job", obj: j, key: k, d, hasCh, folded, dot, lbl: `${j.tool} #${j.id}`, tag: `${chNodes.length}` });
+    if (hasCh && !folded) for (const cn of chNodes) walkNode(cn, d + 1);
+  };
+  for (const r of roots) walkNode(r, 0);
+  if (!rows.length) { host.innerHTML = `<div class="muted" style="padding:4px 6px">empty</div>`; return; }
+
+  host.innerHTML = rows.map(r =>
+    `<div class="layer-row${selected.has(r.key) ? " selected" : ""}" draggable="true" data-key="${r.key}" data-kind="${r.kind}" data-id="${r.obj.id}" style="padding-left:${4 + r.d * 12}px">` +
+      `<span class="layer-chev" data-chev="${r.key}">${r.hasCh ? (r.folded ? "▸" : "▾") : ""}</span>` +
+      `<span class="layer-dot${r.kind === "job" ? " job" : ""}" style="background:${r.dot}"></span>` +
+      `<span class="layer-lbl" title="${String(r.lbl).replace(/"/g, "&quot;")}">${r.lbl}</span>` +
+      `<span class="layer-type">${r.tag}</span>` +
+    `</div>`
+  ).join("");
+
+  host.querySelectorAll(".layer-chev").forEach(ch => {
+    ch.onclick = (e) => {
+      e.stopPropagation();
+      const k = ch.dataset.chev;
+      if (!k) return;
+      collapsedLayers.has(k) ? collapsedLayers.delete(k) : collapsedLayers.add(k);
+      renderLayersTree();
+    };
+  });
+  host.querySelectorAll(".layer-row").forEach(row => {
+    const k = row.dataset.key, kind = row.dataset.kind, id = Number(row.dataset.id);
+    row.onclick = (e) => {
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        selected.has(k) ? selected.delete(k) : selected.add(k);
+        updateSelectionUI();
+      } else {
+        selected.clear(); selected.add(k);
+        if (kind === "node") focusNode(id); else { updateSelectionUI(); focusJob(id); }
+      }
+    };
+    row.ondblclick = () => {
+      collapsedLayers.has(k) ? collapsedLayers.delete(k) : collapsedLayers.add(k);
+      renderLayersTree();
+    };
+    row.oncontextmenu = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (!selected.has(k)) { selected.clear(); selected.add(k); updateSelectionUI(); }
+      if (kind === "node") {
+        const n = state.nodes.find(x => x.id === id);
+        if (n) openNodeCtx(n, e.clientX, e.clientY);
+      }
+    };
+    row.ondragstart = (e) => {
+      if (!selected.has(k)) { selected.clear(); selected.add(k); updateSelectionUI(); }
+      e.dataTransfer.setData("text/plain", JSON.stringify([...selected]));
+      e.dataTransfer.effectAllowed = "move";
+    };
+  });
+}
+
 function renderSideLists() {
+  renderLayersTree();
   $("edgeFilters").innerHTML = EDGE_TYPES.map(t =>
     `<label style="display:block;margin-bottom:2px"><input type="checkbox" data-et="${t}" ${activeEdges.has(t) ? "checked" : ""}> ${t}</label>`
   ).join("");
@@ -1672,8 +1881,35 @@ const runRespectLayout = () => {
     ...visibleToolJobs().filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
   ];
   if (prev.length) undoStack.push({ type: "move", caseId, items: prev });
-  autoLayout(false, true); renderAll(); $("fitBtn").click(); status("auto-layout (pinned kept)");
+  autoLayout(false, false); renderAll(); $("fitBtn").click(); status("auto-layout (pinned kept, no overlap)");
 };
+viewport.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; });
+viewport.addEventListener("drop", (e) => {
+  e.preventDefault();
+  let keys = [];
+  try { keys = JSON.parse(e.dataTransfer.getData("text/plain") || "[]"); } catch {}
+  if (!keys.length) return;
+  const wp = screenToWorld(e.clientX, e.clientY);
+  const prev = [];
+  const items = [];
+  keys.forEach((k, i) => {
+    const [kind, idStr] = k.split(":");
+    const id = Number(idStr);
+    const obj = kind === "job" ? jobs.find(x => x.id === id) : state.nodes.find(x => x.id === id);
+    if (!obj) return;
+    prev.push({ kind, id, x: obj.x || 0, y: obj.y || 0, pinned: !!obj.pinned });
+    obj.x = Math.round(wp.x);
+    obj.y = Math.round(wp.y + i * 56);
+    obj.pinned = 1;
+    items.push({ kind, id, x: obj.x, y: obj.y, pinned: true });
+  });
+  if (items.length) {
+    undoStack.push({ type: "move", caseId, items: prev });
+    api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items }) });
+    renderAll();
+    status(`moved ${items.length} item(s)`);
+  }
+});
 $("layoutBtn").onclick = runRespectLayout;
 $("dockLayoutBtn").onclick = runRespectLayout;
 $("timelineBtn").onclick = () => {
