@@ -421,6 +421,27 @@ function hideMenus() {
 
 function openModal(html) { $("modalBox").innerHTML = html; $("modal").style.display = "flex"; }
 function closeModal() { $("modal").style.display = "none"; }
+function askInput(title, initial = "", onOk) {
+  openModal(`
+    <strong>${title}</strong>
+    <input id="askField" style="width:100%;margin:10px 0" />
+    <div class="row" style="justify-content:flex-end;margin-bottom:0">
+      <button id="askCancel">Cancel</button>
+      <button id="askOk" class="primary">Save</button>
+    </div>
+  `);
+  const f = $("askField");
+  f.value = initial ?? "";
+  f.focus();
+  f.select();
+  const submit = async () => { const v = f.value; closeModal(); await onOk(v); };
+  $("askCancel").onclick = closeModal;
+  $("askOk").onclick = submit;
+  f.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submit(); }
+    if (e.key === "Escape") closeModal();
+  };
+}
 $("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
 
 function queuePosition(kind, id, x, y, pinned = true) {
@@ -897,9 +918,9 @@ viewport.addEventListener("pointerdown", (e) => {
   }
   if (mode === "text" && e.button === 0) {
     const pos = screenToWorld(e.clientX, e.clientY);
-    const txt = prompt("Note text:");
-    if (!txt) return;
-    api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "note", value: txt }) }).then(async (res) => {
+    askInput("Note text", "", async (txt) => {
+      if (!txt.trim()) return;
+      const res = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "note", value: txt.trim() }) });
       await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: res.id, x: pos.x, y: pos.y, pinned: true }] }) });
       setMode("select");
       await loadCase();
@@ -1006,25 +1027,33 @@ $("actExtractDomain").onclick = async () => {
     hideMenus(); await loadCase();
   } catch { status("invalid url"); }
 };
-$("actAsUsername").onclick = async () => {
-  const guess = String(ctxNode.value || "").split("·")[0].trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9._-]/g, "").toLowerCase();
-  const handle = prompt("Username to pivot:", guess);
-  if (!handle) return;
-  const u = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: handle }) });
-  await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: ctxNode.id, target_id: u.id, edge_type: "REGISTERED_WITH" }) });
-  hideMenus(); await loadCase();
+$("actAsUsername").onclick = () => {
+  const node = ctxNode;
+  hideMenus();
+  const guess = String(node.value || "").split("·")[0].trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9._-]/g, "").toLowerCase();
+  askInput("Username to pivot", guess, async (handle) => {
+    if (!handle.trim()) return;
+    const u = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: handle.trim() }) });
+    await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: node.id, target_id: u.id, edge_type: "REGISTERED_WITH" }) });
+    await loadCase();
+  });
 };
-$("actEdit").onclick = async () => {
-  const label = prompt("Edit text:", ctxNode.label || ctxNode.value);
-  if (label === null) return;
-  await api(`/api/nodes/${ctxNode.id}`, { method: "PATCH", body: JSON.stringify({ label }) });
-  hideMenus(); await loadCase();
+$("actEdit").onclick = () => {
+  const node = ctxNode;
+  hideMenus();
+  askInput("Edit text", node.label || node.value, async (label) => {
+    await api(`/api/nodes/${node.id}`, { method: "PATCH", body: JSON.stringify({ label }) });
+    await loadCase();
+  });
 };
-$("actComment").onclick = async () => {
-  const text = prompt("Comment:");
-  if (!text) return;
-  await api(`/api/nodes/${ctxNode.id}/comments`, { method: "POST", body: JSON.stringify({ case_id: caseId, text }) });
-  hideMenus(); await loadCase();
+$("actComment").onclick = () => {
+  const node = ctxNode;
+  hideMenus();
+  askInput("Comment", "", async (text) => {
+    if (!text.trim()) return;
+    await api(`/api/nodes/${node.id}/comments`, { method: "POST", body: JSON.stringify({ case_id: caseId, text: text.trim() }) });
+    await loadCase();
+  });
 };
 $("actSource").onclick = async () => {
   hideMenus();
@@ -1131,13 +1160,14 @@ $("cNewCard").onclick = () => {
     closeModal(); await loadCase();
   };
 };
-$("cPlainText").onclick = async () => {
+$("cPlainText").onclick = () => {
   hideMenus();
-  const txt = prompt("Plain text note:");
-  if (!txt) return;
-  const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "note", value: txt }) });
-  await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: r.id, x: lastCanvasPos.x, y: lastCanvasPos.y, pinned: true }] }) });
-  await loadCase();
+  askInput("Plain text note", "", async (txt) => {
+    if (!txt.trim()) return;
+    const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "note", value: txt.trim() }) });
+    await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: r.id, x: lastCanvasPos.x, y: lastCanvasPos.y, pinned: true }] }) });
+    await loadCase();
+  });
 };
 $("cBulkIoc").onclick = () => {
   hideMenus();
@@ -1159,22 +1189,25 @@ $("cBulkIoc").onclick = () => {
     closeModal(); await loadCase();
   };
 };
-$("cFileMeta").onclick = async () => {
+$("cFileMeta").onclick = () => {
   hideMenus();
-  const p = prompt("Local file path (PDF/DOCX/image):");
-  if (!p) return;
-  const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "file_path", value: p }) });
-  await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: r.id, x: lastCanvasPos.x, y: lastCanvasPos.y, pinned: true }] }) });
-  await loadCase();
+  askInput("Local file path (PDF/DOCX/image)", "", async (p) => {
+    if (!p.trim()) return;
+    const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "file_path", value: p.trim() }) });
+    await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: r.id, x: lastCanvasPos.x, y: lastCanvasPos.y, pinned: true }] }) });
+    await loadCase();
+  });
 };
-$("cCrypto").onclick = async () => {
+$("cCrypto").onclick = () => {
   hideMenus();
-  const w = prompt("Crypto wallet (BTC/ETH/TRC-20/TON):");
-  if (!w) return;
-  const t = w.startsWith("0x") ? "eth" : w.startsWith(("EQ")) || w.startsWith("UQ") ? "ton" : w.startsWith("T") ? "trc20" : "btc";
-  const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: t, value: w }) });
-  await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: r.id, tool: "crypto_trace", type: t, value: w }) });
-  await loadCase();
+  askInput("Crypto wallet (BTC/ETH/TRC-20/TON)", "", async (w) => {
+    w = w.trim();
+    if (!w) return;
+    const t = w.startsWith("0x") ? "eth" : w.startsWith("EQ") || w.startsWith("UQ") ? "ton" : w.startsWith("T") ? "trc20" : "btc";
+    const r = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: t, value: w }) });
+    await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: r.id, tool: "crypto_trace", type: t, value: w }) });
+    await loadCase();
+  });
 };
 
 // ---------- Controls & Modals ----------
