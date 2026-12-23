@@ -574,6 +574,10 @@ class Database:
         return [dict(r) for r in rows]
 
     async def search_nodes(self, case_id: int, query: str) -> list[dict[str, Any]]:
+        tokens = [t.replace('"', '""') for t in query.split() if t.strip()]
+        if not tokens:
+            return []
+        safe_q = " ".join(f'"{t}"' for t in tokens)
         rows = await (
             await self.db.execute(
                 """
@@ -582,7 +586,7 @@ class Database:
                 WHERE n.case_id = ? AND nodes_fts MATCH ?
                 LIMIT 50
                 """,
-                (case_id, query),
+                (case_id, safe_q),
             )
         ).fetchall()
         return [dict(r) for r in rows]
