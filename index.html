@@ -143,18 +143,13 @@
       overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.45); cursor:crosshair;
     }
     #minimap svg { width:100%; height:100%; display:block; }
-    #scanWidget {
-      position:fixed; left:276px; bottom:62px; z-index:45; display:none;
-      width:410px; background:#0d0d0f; border:1px solid #3f3f46; border-radius:6px;
-      padding:10px 12px; color:#e4e4e7; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
-      font-size:10px; box-shadow:0 12px 32px rgba(0,0,0,.6);
-    }
-    #scanWidget.open { display:block; }
-    #scanWidget .sw-head { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:8px; gap:8px; }
-    #scanWidget .sw-big { font-size:20px; font-weight:700; color:#fafafa; line-height:1; }
-    #scanWidget .sw-cats { margin-bottom:8px; line-height:1.45; }
-    #scanWidget .sw-cat { display:flex; justify-content:space-between; gap:8px; white-space:pre; }
-    #scanCanvas { display:block; cursor:crosshair; margin:4px 0 8px; image-rendering:pixelated; }
+    .tool-card.scan-card { width:418px; background:#0d0d0f; border-color:#3f3f46; }
+    .scan-embed { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; color:#e4e4e7; margin-top:6px; }
+    .scan-embed .sw-head { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:6px; gap:8px; }
+    .scan-embed .sw-big { font-size:20px; font-weight:700; color:#fafafa; line-height:1; }
+    .scan-embed .sw-cats { margin-bottom:6px; line-height:1.45; }
+    .scan-embed .sw-cat { display:flex; justify-content:space-between; gap:8px; white-space:pre; }
+    .scan-embed canvas { display:block; cursor:crosshair; margin:4px 0 6px; image-rendering:pixelated; }
     #scanTip { position:fixed; display:none; pointer-events:none; z-index:70; background:#18181b; border:1px solid #52525b; padding:3px 6px; border-radius:3px; font-size:10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#fafafa; }
     pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0b0d; border:1px solid var(--line); padding:8px; font-size:11px; }
   </style>
@@ -205,25 +200,6 @@
   </div>
 
   <div id="minimap" title="Click or drag to navigate"><svg id="minimapSvg"></svg></div>
-
-  <div id="scanWidget">
-    <div class="sw-head">
-      <div>
-        <div><strong id="swState">SCANNING</strong> · <span id="swTarget" class="muted"></span></div>
-        <div class="muted"><span id="swCount">0 / 0</span> · <span id="swTimer">00:00</span> ELAPSED</div>
-      </div>
-      <div style="text-align:right">
-        <div class="sw-big" id="swFound">000</div>
-        <div class="muted" style="font-size:9px">SITES FOUND <button id="swClose" style="padding:0 4px;font-size:9px;margin-left:4px">×</button></div>
-      </div>
-    </div>
-    <div class="sw-cats" id="swCats"></div>
-    <canvas id="scanCanvas"></canvas>
-    <div class="row" style="justify-content:space-between;margin:0;font-size:9px;color:#a1a1aa">
-      <span id="swSummary">000 found in 00:00</span>
-      <span># FOUND  : NOT FOUND  ? BLOCKED  . WAITING</span>
-    </div>
-  </div>
   <div id="scanTip"></div>
 
   <div id="pencilPalette">
@@ -508,6 +484,10 @@ function autoLayout(force = false) {
   };
   const jobSize = (id) => {
     const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
+    const j = toolJobs.find(x => x.id === id);
+    if (j && j.tool === "username_scan" && liveScans.has(id)) {
+      return { w: el ? Math.max(418, el.offsetWidth) : 418, h: el ? Math.max(290, el.offsetHeight) : 310 };
+    }
     return { w: el ? Math.max(260, el.offsetWidth) : 260, h: el ? Math.max(140, el.offsetHeight) : 175 };
   };
 
@@ -778,13 +758,15 @@ function renderNodesAndTools() {
   // Tool Result Cards
   for (const j of toolJobs) {
     const el = document.createElement("div");
-    el.className = "tool-card";
+    const live = liveScans.get(j.id);
+    const isScan = j.tool === "username_scan";
+    el.className = "tool-card" + (isScan && live ? " scan-card" : "");
     el.dataset.jobId = j.id;
     el.style.left = (j.x || 0) + "px";
     el.style.top = (j.y || 0) + "px";
     const tab = toolTab[j.id] || "struct";
     const stCls = j.status === "error" ? "err" : (j.result_status === "unknown" ? "warn" : "ok");
-    const stLbl = j.status === "error" ? "ERROR" : (j.result_status === "found" ? "SUCCESS" : (j.result_status || j.status).toUpperCase());
+    const stLbl = live && !live.done ? "SCANNING" : (j.status === "error" ? "ERROR" : (j.result_status === "found" ? "SUCCESS" : (j.result_status || j.status).toUpperCase()));
     let parsed = null;
     try { parsed = j.result_json ? JSON.parse(j.result_json) : null; } catch {}
     const pivots = parsed?.pivots || [];
@@ -795,7 +777,7 @@ function renderNodesAndTools() {
         <strong>${j.tool}</strong>
         <span class="badge ${stCls}">${stLbl}</span>
       </div>
-      <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Target: ${j.normalized_value} · Found: ${pivots.length}</div>
+      <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Target: ${j.normalized_value} · Found: ${live ? live.found : pivots.length}</div>
       <div class="tabs">
         <button data-tab="struct" class="${tab === "struct" ? "active" : ""}">Structured</button>
         <button data-tab="raw" class="${tab === "raw" ? "active" : ""}">Raw JSON</button>
@@ -803,7 +785,10 @@ function renderNodesAndTools() {
       </div>
       ${tab === "raw"
         ? `<div class="raw-box">${(j.result_json || j.error || "{}").slice(0, 3000)}</div>`
-        : (chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${j.error || "no pivots"}</div>`)}`;
+        : (isScan && live ? `<div class="scan-slot"></div>` : (chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${j.error || "no pivots"}</div>`))}`;
+    if (tab !== "raw" && isScan && live) {
+      el.querySelector(".scan-slot").appendChild(live.root);
+    }
     el.querySelectorAll("button[data-tab]").forEach(b => {
       b.onclick = (ev) => { ev.stopPropagation(); toolTab[j.id] = b.dataset.tab; renderAll(); };
     });
@@ -1058,8 +1043,9 @@ function openNodeCtx(node, x, y) {
       ? compat.map(t => {
           const noKey = t.configured === false;
           const ran = doneTools.has(t.name);
-          const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
-          return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
+          const isDup = node.type === "username" && t.name === "maigret";
+          const tag = noKey ? ' <span class="muted">(no key)</span>' : isDup ? ' <span class="muted">(dup)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
+          return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran || isDup ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${tag}</label>`;
         }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">Run selected</button>`
       : `<span class="muted">no tool for ${node.type}</span>`);
     if ($("runMatrixScanBtn")) {
@@ -1552,7 +1538,7 @@ async function loadCase() {
   status(`${state.nodes.length} nodes · ${jobs.length} jobs`);
 }
 
-let scanEs = null, scanTimer = null;
+const liveScans = new Map(); // job_id -> embedded canvas state
 const SCAN_CFG = {
   cols: 64, size: 4, gap: 2,
   colors: { waiting: "#222222", not_found: "#3a3a3a", unknown: "#664d00", found: "#ffffff" },
@@ -1565,7 +1551,6 @@ const SCAN_CFG = {
     ["long_tail", "LONG TAIL           "],
   ],
 };
-$("swClose").onclick = () => { if (scanEs) scanEs.close(); clearInterval(scanTimer); $("scanWidget").classList.remove("open"); $("scanTip").style.display = "none"; };
 
 function fmtMMSS(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, "0");
@@ -1574,22 +1559,41 @@ function fmtMMSS(sec) {
 }
 
 function startMatrixScan(node) {
-  if (scanEs) scanEs.close();
-  clearInterval(scanTimer);
-  const w = $("scanWidget"), canvas = $("scanCanvas"), ctx = canvas.getContext("2d");
   const tip = $("scanTip");
-  w.classList.add("open");
-  $("swState").textContent = "SCANNING";
-  $("swTarget").textContent = node.value;
-  $("swFound").textContent = "000";
-  $("swCount").textContent = "0 / 0";
-  $("swTimer").textContent = "00:00";
+  const root = document.createElement("div");
+  root.className = "scan-embed";
+  root.innerHTML = `
+    <div class="sw-head">
+      <div>
+        <div><strong class="sw-state">SCANNING</strong></div>
+        <div class="muted"><span class="sw-count">0 / 0</span> · <span class="sw-timer">00:00</span></div>
+      </div>
+      <div style="text-align:right">
+        <div class="sw-big">000</div>
+        <div class="muted" style="font-size:9px">SITES FOUND</div>
+      </div>
+    </div>
+    <div class="sw-cats"></div>
+    <canvas></canvas>
+    <div class="row" style="justify-content:space-between;margin:0;font-size:9px;color:#a1a1aa">
+      <span class="sw-summary">scanning...</span>
+      <span># FOUND : NF ? BLK</span>
+    </div>`;
 
-  let total = 0, checked = 0, found = 0, cats = {}, catFound = {}, cells = [];
+  const canvas = root.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  const elState = root.querySelector(".sw-state");
+  const elCount = root.querySelector(".sw-count");
+  const elTimer = root.querySelector(".sw-timer");
+  const elBig = root.querySelector(".sw-big");
+  const elCats = root.querySelector(".sw-cats");
+  const elSum = root.querySelector(".sw-summary");
+
+  const scan = { root, found: 0, done: false, total: 0, checked: 0, cats: {}, catFound: {}, cells: [] };
   const t0 = Date.now();
   const renderCats = () => {
-    $("swCats").innerHTML = SCAN_CFG.labels.map(([k, lbl]) => {
-      const tot = cats[k] || 0, f = catFound[k] || 0;
+    elCats.innerHTML = SCAN_CFG.labels.map(([k, lbl]) => {
+      const tot = scan.cats[k] || 0, f = scan.catFound[k] || 0;
       const n = tot ? Math.min(10, Math.round((f / tot) * 10)) : 0;
       const bar = "#".repeat(n) + ".".repeat(10 - n);
       return `<div class="sw-cat"><span>${lbl}</span><span>[${bar}] ${String(f).padStart(3,"0")}/${String(tot).padStart(3,"0")}</span></div>`;
@@ -1597,24 +1601,20 @@ function startMatrixScan(node) {
   };
   const drawCell = (idx, st) => {
     const step = SCAN_CFG.size + SCAN_CFG.gap;
-    const x = (idx % SCAN_CFG.cols) * step;
-    const y = Math.floor(idx / SCAN_CFG.cols) * step;
     ctx.fillStyle = SCAN_CFG.colors[st] || SCAN_CFG.colors.waiting;
-    ctx.fillRect(x, y, SCAN_CFG.size, SCAN_CFG.size);
+    ctx.fillRect((idx % SCAN_CFG.cols) * step, Math.floor(idx / SCAN_CFG.cols) * step, SCAN_CFG.size, SCAN_CFG.size);
   };
-
-  scanTimer = setInterval(() => {
-    $("swTimer").textContent = fmtMMSS(Math.floor((Date.now() - t0) / 1000));
-  }, 500);
+  const timer = setInterval(() => { elTimer.textContent = fmtMMSS(Math.floor((Date.now() - t0) / 1000)); }, 500);
 
   canvas.onmousemove = (e) => {
     const r = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / r.width, scaleY = canvas.height / r.height;
     const step = SCAN_CFG.size + SCAN_CFG.gap;
-    const col = Math.floor((e.clientX - r.left) / step);
-    const row = Math.floor((e.clientY - r.top) / step);
+    const col = Math.floor(((e.clientX - r.left) * scaleX) / step);
+    const row = Math.floor(((e.clientY - r.top) * scaleY) / step);
     const idx = row * SCAN_CFG.cols + col;
-    if (col < 0 || col >= SCAN_CFG.cols || row < 0 || !cells[idx]) { tip.style.display = "none"; return; }
-    const c = cells[idx];
+    if (col < 0 || col >= SCAN_CFG.cols || row < 0 || !scan.cells[idx]) { tip.style.display = "none"; return; }
+    const c = scan.cells[idx];
     tip.textContent = `${c.site} · ${c.status}`;
     tip.style.left = (e.clientX + 10) + "px";
     tip.style.top = (e.clientY + 10) + "px";
@@ -1622,55 +1622,58 @@ function startMatrixScan(node) {
   };
   canvas.onmouseleave = () => { tip.style.display = "none"; };
   canvas.onclick = (e) => {
+    e.stopPropagation();
     const r = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / r.width, scaleY = canvas.height / r.height;
     const step = SCAN_CFG.size + SCAN_CFG.gap;
-    const idx = Math.floor((e.clientY - r.top) / step) * SCAN_CFG.cols + Math.floor((e.clientX - r.left) / step);
-    const c = cells[idx];
+    const idx = Math.floor(((e.clientY - r.top) * scaleY) / step) * SCAN_CFG.cols + Math.floor(((e.clientX - r.left) * scaleX) / step);
+    const c = scan.cells[idx];
     if (!c || c.status !== "found") return;
     const match = state.nodes.find(n => (n.value || "").toLowerCase() === (c.url || "").toLowerCase());
     if (match) focusNode(match.id);
-    else status(`found: ${c.site} (${c.url})`);
   };
 
   const url = `/api/scan/username/stream?case_id=${caseId}&node_id=${node.id}&username=${encodeURIComponent(node.value)}`;
-  scanEs = new EventSource(url);
-  scanEs.addEventListener("init", (ev) => {
+  const es = new EventSource(url);
+  es.addEventListener("init", async (ev) => {
     const d = JSON.parse(ev.data);
-    total = d.total; cats = d.cats || {}; catFound = {};
-    cells = new Array(total).fill(null);
-    const rows = Math.max(1, Math.ceil(total / SCAN_CFG.cols));
+    scan.total = d.total; scan.cats = d.cats || {}; scan.cells = new Array(d.total).fill(null);
+    const rows = Math.max(1, Math.ceil(d.total / SCAN_CFG.cols));
     const step = SCAN_CFG.size + SCAN_CFG.gap;
     canvas.width = SCAN_CFG.cols * step;
     canvas.height = rows * step;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (let i = 0; i < total; i++) drawCell(i, "waiting");
-    $("swCount").textContent = `0 / ${total}`;
+    for (let i = 0; i < d.total; i++) drawCell(i, "waiting");
+    elCount.textContent = `0 / ${d.total}`;
     renderCats();
-  });
-  scanEs.addEventListener("tick", (ev) => {
-    const d = JSON.parse(ev.data);
-    checked++;
-    cells[d.idx] = { site: d.site, status: d.status, url: d.url, cat: d.cat };
-    drawCell(d.idx, d.status);
-    if (d.status === "found") {
-      found++;
-      catFound[d.cat] = (catFound[d.cat] || 0) + 1;
-      $("swFound").textContent = String(found).padStart(3, "0");
-    }
-    $("swCount").textContent = `${checked} / ${total}`;
-    renderCats();
-  });
-  scanEs.addEventListener("done", async (ev) => {
-    const d = JSON.parse(ev.data);
-    scanEs.close(); clearInterval(scanTimer);
-    $("swState").textContent = "COMPLETE";
-    const tStr = fmtMMSS(d.elapsed_sec || 0);
-    $("swTimer").textContent = tStr;
-    const top = Object.entries(catFound).sort((a, b) => b[1] - a[1])[0];
-    $("swSummary").textContent = `${String(d.found).padStart(3, "0")} found in ${tStr}` + (top ? ` · top: ${top[0]}` : "");
+    if (d.job_id) liveScans.set(d.job_id, scan);
     await loadCase();
   });
-  scanEs.onerror = () => { if (scanEs) scanEs.close(); clearInterval(scanTimer); $("swState").textContent = "STOPPED"; };
+  es.addEventListener("tick", (ev) => {
+    const d = JSON.parse(ev.data);
+    scan.checked++;
+    scan.cells[d.idx] = { site: d.site, status: d.status, url: d.url, cat: d.cat };
+    drawCell(d.idx, d.status);
+    if (d.status === "found") {
+      scan.found++;
+      scan.catFound[d.cat] = (scan.catFound[d.cat] || 0) + 1;
+      elBig.textContent = String(scan.found).padStart(3, "0");
+    }
+    elCount.textContent = `${scan.checked} / ${scan.total}`;
+    renderCats();
+  });
+  es.addEventListener("done", async (ev) => {
+    const d = JSON.parse(ev.data);
+    es.close(); clearInterval(timer);
+    scan.done = true;
+    elState.textContent = "COMPLETE";
+    const tStr = fmtMMSS(d.elapsed_sec || 0);
+    elTimer.textContent = tStr;
+    const top = Object.entries(scan.catFound).sort((a, b) => b[1] - a[1])[0];
+    elSum.textContent = `${String(d.found).padStart(3, "0")} found in ${tStr}` + (top ? ` · top: ${top[0]}` : "");
+    await loadCase();
+  });
+  es.onerror = () => { es.close(); clearInterval(timer); elState.textContent = "STOPPED"; };
 }
 
 (async () => {
