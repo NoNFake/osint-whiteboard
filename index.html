@@ -209,6 +209,8 @@
     <button data-mode="connect" title="Connect two nodes">Connect</button>
     <button data-mode="pencil" title="Freehand Pencil">Pencil</button>
     <button data-mode="eraser" title="Erase stroke">Erase</button>
+    <span style="width:1px;height:18px;background:var(--line);margin:0 2px"></span>
+    <button id="dockLayoutBtn" title="Auto-layout (spread cards, no overlap)">Auto-layout</button>
   </div>
 
   <!-- Empty canvas context menu -->
@@ -440,73 +442,89 @@ function autoLayout(force = false) {
   const nodeById = new Map(state.nodes.map(n => [n.id, n]));
   const toSave = [];
   const visitedNodes = new Set();
-  // Column bottom watermark prevents any vertical overlap across subtrees
-  const colBottom = new Map();
-  const reserve = (colX, desiredY, h) => {
-    const colKey = Math.round(colX / 280);
-    const y = Math.max(desiredY, colBottom.get(colKey) ?? 40);
-    colBottom.set(colKey, y + h + 18);
-    return y;
-  };
-  const nodeH = (id) => {
+  const occupied = []; // real bounding-box list: { x, y, w, h }
+  const GAP_X = 110, GAP_Y = 28;
+
+  const nodeSize = (id) => {
     const el = nodesLayer.querySelector(`[data-node-id="${id}"]`);
-    return el ? Math.max(54, el.offsetHeight) : 60;
+    return { w: el ? Math.max(200, el.offsetWidth) : 230, h: el ? Math.max(54, el.offsetHeight) : 64 };
   };
-  const jobH = (id) => {
+  const jobSize = (id) => {
     const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
-    return el ? Math.max(130, el.offsetHeight) : 165;
+    return { w: el ? Math.max(260, el.offsetWidth) : 260, h: el ? Math.max(140, el.offsetHeight) : 175 };
   };
+
+  // Seed occupied boxes when doing incremental layout (non-force)
+  if (!force) {
+    for (const n of state.nodes) {
+      if (n.x != null && n.y != null) { const sz = nodeSize(n.id); occupied.push({ x: n.x, y: n.y, ...sz }); }
+    }
+    for (const j of toolJobs) {
+      if (j.x != null && j.y != null) { const sz = jobSize(j.id); occupied.push({ x: j.x, y: j.y, ...sz }); }
+    }
+  }
+
+  function placeFree(x, desiredY, w, h) {
+    let y = Math.max(40, desiredY);
+    for (let i = 0; i < 120; i++) {
+      const hit = occupied.find(b =>
+        x < b.x + b.w + 24 && x + w + 24 > b.x &&
+        y < b.y + b.h + GAP_Y && y + h + GAP_Y > b.y
+      );
+      if (!hit) break;
+      y = hit.y + hit.h + GAP_Y;
+    }
+    occupied.push({ x, y, w, h });
+    return { x, y };
+  }
 
   function placeNode(node, x, y) {
     if (visitedNodes.has(node.id)) return y;
     visitedNodes.add(node.id);
+    const sz = nodeSize(node.id);
     if (force || node.x == null || node.y == null) {
       if (force || !node.pinned) {
-        const ny = reserve(x, y, nodeH(node.id));
-        node.x = x; node.y = ny; node.pinned = 0;
-        toSave.push({ kind: "node", id: node.id, x: node.x, y: node.y, pinned: false });
+        const pos = placeFree(x, y, sz.w, sz.h);
+        node.x = pos.x; node.y = pos.y; node.pinned = 0;
+        toSave.push({ kind: "node", id: node.id, x: pos.x, y: pos.y, pinned: false });
       }
-    } else {
-      const colKey = Math.round(node.x / 280);
-      colBottom.set(colKey, Math.max(colBottom.get(colKey) ?? 40, node.y + nodeH(node.id) + 18));
     }
     const myJobs = toolJobs.filter(j => j.node_id === node.id);
-    if (!myJobs.length) return (node.y ?? y) + nodeH(node.id) + 18;
+    if (!myJobs.length) return (node.y ?? y) + sz.h + GAP_Y;
 
     let jobY = node.y ?? y;
     for (const j of myJobs) {
-      const jx = (node.x ?? x) + 310;
+      const jsz = jobSize(j.id);
+      const jx = (node.x ?? x) + sz.w + GAP_X;
       if (force || j.x == null || j.y == null) {
         if (force || !j.pinned) {
-          const njy = reserve(jx, jobY, jobH(j.id));
-          j.x = jx; j.y = njy; j.pinned = 0;
-          toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
+          const jpos = placeFree(jx, jobY, jsz.w, jsz.h);
+          j.x = jpos.x; j.y = jpos.y; j.pinned = 0;
+          toSave.push({ kind: "job", id: j.id, x: jpos.x, y: jpos.y, pinned: false });
         }
-      } else {
-        const colKey = Math.round(j.x / 280);
-        colBottom.set(colKey, Math.max(colBottom.get(colKey) ?? 40, j.y + jobH(j.id) + 18));
       }
       const children = state.nodes.filter(n => n.created_by_job_id === j.id && n.id !== node.id);
       let childY = j.y ?? jobY;
       for (const ch of children) {
-        childY = placeNode(ch, (j.x ?? jx) + 320, childY);
+        childY = placeNode(ch, (j.x ?? jx) + jsz.w + GAP_X, childY);
       }
-      jobY = Math.max(childY, (j.y ?? jobY) + jobH(j.id) + 18);
+      jobY = Math.max(childY, (j.y ?? jobY) + jsz.h + GAP_Y);
     }
-    return Math.max((node.y ?? y) + nodeH(node.id) + 18, jobY);
+    return Math.max((node.y ?? y) + sz.h + GAP_Y, jobY);
   }
 
   const roots = state.nodes.filter(n => !n.created_by_job_id || !jobIds.has(n.created_by_job_id));
   let curY = 40;
   for (const r of roots) curY = placeNode(r, 40, curY);
 
-  // Safety pass: place any remaining unpositioned job right next to its parent node
   for (const j of toolJobs) {
     if (j.x == null || j.y == null) {
       const p = nodeById.get(j.node_id);
-      const jx = (p?.x ?? 40) + 310;
-      j.x = jx; j.y = reserve(jx, p?.y ?? curY, jobH(j.id)); j.pinned = 0;
-      toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
+      const psz = p ? nodeSize(p.id) : { w: 230, h: 64 };
+      const jsz = jobSize(j.id);
+      const pos = placeFree((p?.x ?? 40) + psz.w + GAP_X, p?.y ?? curY, jsz.w, jsz.h);
+      j.x = pos.x; j.y = pos.y; j.pinned = 0;
+      toSave.push({ kind: "job", id: j.id, x: pos.x, y: pos.y, pinned: false });
     }
   }
   if (toSave.length) api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: toSave }) });
@@ -1118,6 +1136,7 @@ $("fitBtn").onclick = () => {
   applyTransform();
 };
 $("layoutBtn").onclick = () => { autoLayout(true); renderAll(); status("auto-layout"); };
+$("dockLayoutBtn").onclick = () => { autoLayout(true); renderAll(); status("auto-layout"); };
 $("timelineBtn").onclick = () => {
   const dated = state.nodes.map(n => ({ ...n, ts: n.valid_from || n.created_at })).filter(n => n.ts).sort((a, b) => a.ts.localeCompare(b.ts));
   const hours = new Array(24).fill(0);
