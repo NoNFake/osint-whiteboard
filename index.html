@@ -337,6 +337,27 @@ let caseId = null, tools = [], jobs = [];
 let state = { nodes:[], edges:[], clusters:[], comments:[], drawings:[] };
 let mode = "select", penColor = "#ef4444", spaceDown = false;
 let vx = 320, vy = 80, vz = 1;
+let tvx = vx, tvy = vy, tvz = vz, lerpRaf = 0;
+function syncCamTarget() { tvx = vx; tvy = vy; tvz = vz; }
+function startCamLerp() {
+  if (lerpRaf) return;
+  const tick = () => {
+    const k = 0.22;
+    vx += (tvx - vx) * k;
+    vy += (tvy - vy) * k;
+    vz += (tvz - vz) * k;
+    const done = Math.abs(tvx - vx) < 0.2 && Math.abs(tvy - vy) < 0.2 && Math.abs(tvz - vz) < 0.001;
+    if (done) { vx = tvx; vy = tvy; vz = tvz; }
+    world.style.transform = `translate(${vx}px, ${vy}px) scale(${vz})`;
+    clearTimeout(lodTimer);
+    lodTimer = setTimeout(() => {
+      world.classList.toggle("lod-low", vz < 0.45);
+      if (perfOn) renderMinimap();
+    }, 120);
+    lerpRaf = done ? 0 : requestAnimationFrame(tick);
+  };
+  lerpRaf = requestAnimationFrame(tick);
+}
 let ctxNode = null, ctxJob = null, connectSource = null, searchFilter = null;
 let selected = new Set(); // "node:<id>" | "job:<id>"
 let undoStack = []; // snapshots of deleted nodes + edges for Ctrl+Z
@@ -413,6 +434,7 @@ function panFromMinimap(ev) {
   const wy = (ev.clientY - r.top - padY) / scale + minY;
   vx = window.innerWidth / 2 - wx * vz;
   vy = window.innerHeight / 2 - wy * vz;
+  syncCamTarget();
   applyTransform();
 }
 $("minimap").onpointerdown = (e) => {
@@ -444,6 +466,7 @@ function focusNode(nodeId) {
     vx = startX + (targetX - startX) * e;
     vy = startY + (targetY - startY) * e;
     vz = startZ + (targetZ - startZ) * e;
+    syncCamTarget();
     applyTransform();
     if (p < 1) camAnim = requestAnimationFrame(step);
   };
@@ -1028,21 +1051,22 @@ $("undoDrawBtn").onclick = async () => {
 
 viewport.addEventListener("wheel", (e) => {
   e.preventDefault();
-  // Smooth proportional zoom: gentle for trackpad, responsive for strong wheel ticks
-  const factor = Math.max(0.78, Math.min(1.28, Math.exp(-e.deltaY * 0.0018)));
-  const nz = Math.max(0.08, Math.min(3.0, vz * factor));
-  vx = e.clientX - (e.clientX - vx) * (nz / vz);
-  vy = e.clientY - (e.clientY - vy) * (nz / vz);
-  vz = nz;
-  applyTransform();
+  cancelAnimationFrame(camAnim);
+  const factor = Math.max(0.75, Math.min(1.32, Math.exp(-e.deltaY * 0.0022)));
+  const nz = Math.max(0.08, Math.min(3.0, tvz * factor));
+  tvx = e.clientX - (e.clientX - tvx) * (nz / tvz);
+  tvy = e.clientY - (e.clientY - tvy) * (nz / tvz);
+  tvz = nz;
+  startCamLerp();
 }, { passive: false });
 
 viewport.addEventListener("pointerdown", (e) => {
   hideMenus();
   if (e.button === 1 || mode === "pan" || spaceDown || e.shiftKey) {
     viewport.classList.add("panning");
+    if (lerpRaf) { cancelAnimationFrame(lerpRaf); lerpRaf = 0; }
     const sx = e.clientX - vx, sy = e.clientY - vy;
-    const move = (ev) => { vx = ev.clientX - sx; vy = ev.clientY - sy; applyTransform(); };
+    const move = (ev) => { vx = ev.clientX - sx; vy = ev.clientY - sy; syncCamTarget(); applyTransform(); };
     const up = () => { viewport.classList.remove("panning"); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -1569,6 +1593,7 @@ $("fitBtn").onclick = () => {
   const minY = Math.min(...ys), maxY = Math.max(...ys) + 120;
   vz = Math.max(0.08, Math.min(1.2, Math.min((window.innerWidth - 360) / (maxX - minX + 80), (window.innerHeight - 100) / (maxY - minY + 80))));
   vx = 300 - minX * vz; vy = 50 - minY * vz;
+  syncCamTarget();
   applyTransform();
 };
 $("layoutBtn").onclick = () => { autoLayout(true); renderAll(); $("fitBtn").click(); status("auto-layout"); };
