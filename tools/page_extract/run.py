@@ -17,7 +17,7 @@ import sys
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 import imagehash
@@ -302,6 +302,62 @@ def extract_gitlab_profile(client: httpx.Client, vault_dir: Path, username: str)
     return True
 
 
+def extract_leetcode_profile(client: httpx.Client, vault_dir: Path, username: str) -> bool:
+    query = (
+        "query($u: String!) { matchedUser(username: $u) { "
+        "username githubUrl twitterUrl linkedinUrl "
+        "profile { realName userAvatar aboutMe countryName company websites } } }"
+    )
+    r = client.post(
+        "https://leetcode.com/graphql",
+        json={"query": query, "variables": {"u": username}},
+        headers={"Content-Type": "application/json"},
+        timeout=12,
+    )
+    if r.status_code != 200:
+        return False
+    mu = (r.json().get("data") or {}).get("matchedUser")
+    if not mu:
+        emit("leetcode_graphql", "not_found", "high", {"url": f"https://leetcode.com/u/{username}/", "http_status": 200})
+        return True
+    digest, vpath = save_vault(vault_dir, r.content)
+    prof = mu.get("profile") or {}
+    pivots, add = make_pivot_adder()
+
+    if prof.get("realName"):
+        add("display_name", prof["realName"], "REGISTERED_WITH")
+    if prof.get("countryName"):
+        add("location", prof["countryName"], "MENTIONED_IN")
+    if prof.get("company"):
+        add("company", prof["company"], "MEMBER_OF")
+    for k in ("githubUrl", "twitterUrl", "linkedinUrl"):
+        if mu.get(k):
+            add("profile_url", mu[k], "REGISTERED_WITH")
+    for w in prof.get("websites") or []:
+        if w:
+            w_url = w if "://" in w else f"https://{w}"
+            add(classify_url(w_url), w_url, "REGISTERED_WITH")
+    if prof.get("aboutMe"):
+        extract_text_urls(prof["aboutMe"], add)
+        for item in extract_iocs(prof["aboutMe"]):
+            if item["type"] != "domain":
+                add(item["type"], item["raw"], "MENTIONED_IN")
+    avatar_info = archive_avatar(client, vault_dir, prof["userAvatar"], add) if prof.get("userAvatar") else {}
+    emit("leetcode_graphql", "found" if pivots else "unknown", "high", {
+        "url": f"https://leetcode.com/u/{username}/",
+        "http_status": 200,
+        "about": prof.get("aboutMe"),
+        "location": prof.get("countryName"),
+        "company": prof.get("company"),
+        "vault_path": vpath,
+        "sha256": digest,
+        "valid_from": now(),
+        "valid_to": None,
+        **avatar_info,
+    }, pivots[:50])
+    return True
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("value")
@@ -319,13 +375,33 @@ def main() -> None:
 
     try:
         with httpx.Client(proxy=proxy, follow_redirects=True, timeout=15, headers={"User-Agent": "Mozilla/5.0"}) as client:
-            # Fast structured API extractors for GitHub and GitLab profiles
+            # Fast structured public API extractors (GitHub, GitLab, LeetCode)
             if host == "github.com" and len(path_parts) == 1:
                 if extract_github_profile(client, vault_dir, path_parts[0]):
                     return
             if host == "gitlab.com" and len(path_parts) == 1:
                 if extract_gitlab_profile(client, vault_dir, path_parts[0]):
                     return
+            if host == "leetcode.com" and path_parts:
+                lc_user = path_parts[1] if path_parts[0] == "u" and len(path_parts) > 1 else path_parts[0]
+                if extract_leetcode_profile(client, vault_dir, lc_user):
+                    return
+            # LinkedIn requires login/anti-bot verification — never bypass; return legitimate manual/archive links
+            if host == "linkedin.com":
+                pivots, add = make_pivot_adder()
+                slug = path_parts[1] if len(path_parts) > 1 and path_parts[0] == "in" else ""
+                wb = f"https://web.archive.org/web/*/{url}"
+                gg = f"https://www.google.com/search?q={quote(f'site:linkedin.com/in/{slug}' if slug else f'\"{url}\"')}"
+                add("url", wb, "MENTIONED_IN")
+                add("url", gg, "MENTIONED_IN")
+                emit("linkedin_manual_fallback", "unknown", "low", {
+                    "url": url,
+                    "reason": "login_wall",
+                    "note": "Use Open URL + browser clipper, or check archive/search links",
+                    "valid_from": now(),
+                    "valid_to": None,
+                }, pivots)
+                return
 
             resp = client.get(url)
             if resp.status_code in {403, 429} or resp.status_code >= 500:
