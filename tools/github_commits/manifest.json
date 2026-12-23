@@ -1,5 +1,5 @@
 {
-  "accepts": ["username"],
+  "accepts": ["username", "display_name"],
   "mode": "pure_osint",
   "execution": "parallel",
   "cache_ttl": 86400,

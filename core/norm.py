@@ -91,6 +91,150 @@ def normalize(entity_type: str, value: str) -> str:
     return v.lower()
 
 
+_CYR_TO_LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "h", "ґ": "g", "д": "d", "е": "e", "є": "ye",
+    "ж": "zh", "з": "z", "и": "y", "і": "i", "ї": "yi", "й": "i", "к": "k", "л": "l",
+    "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch", "ь": "", "ю": "yu",
+    "я": "ya", "ё": "yo", "ы": "y", "э": "e", "ъ": "",
+}
+_LAT_TO_UA = [
+    ("shch", "щ"), ("zh", "ж"), ("kh", "х"), ("ts", "ц"), ("ch", "ч"), ("sh", "ш"),
+    ("yu", "ю"), ("ya", "я"), ("yi", "ї"), ("ye", "є"), ("yo", "йо"), ("ie", "є"),
+    ("a", "а"), ("b", "б"), ("c", "к"), ("d", "д"), ("e", "е"), ("f", "ф"), ("g", "г"),
+    ("h", "г"), ("i", "і"), ("j", "й"), ("k", "к"), ("l", "л"), ("m", "м"), ("n", "н"),
+    ("o", "о"), ("p", "п"), ("q", "к"), ("r", "р"), ("s", "с"), ("t", "т"), ("u", "у"),
+    ("v", "в"), ("w", "в"), ("x", "кс"), ("y", "и"), ("z", "з"),
+]
+_LAT_TO_RU = [
+    ("shch", "щ"), ("zh", "ж"), ("kh", "х"), ("ts", "ц"), ("ch", "ч"), ("sh", "ш"),
+    ("yu", "ю"), ("ya", "я"), ("yo", "ё"), ("ye", "е"), ("ii", "ий"), ("iy", "ий"),
+    ("a", "а"), ("b", "б"), ("c", "к"), ("d", "д"), ("e", "е"), ("f", "ф"), ("g", "г"),
+    ("h", "х"), ("i", "и"), ("j", "й"), ("k", "к"), ("l", "л"), ("m", "м"), ("n", "н"),
+    ("o", "о"), ("p", "п"), ("q", "к"), ("r", "р"), ("s", "с"), ("t", "т"), ("u", "у"),
+    ("v", "в"), ("w", "в"), ("x", "кс"), ("y", "и"), ("z", "з"),
+]
+
+
+def _translit_seq(word: str, table: list[tuple[str, str]]) -> str:
+    low = word.lower()
+    out: list[str] = []
+    i = 0
+    while i < len(low):
+        for src, dst in table:
+            if low.startswith(src, i):
+                out.append(dst)
+                i += len(src)
+                break
+        else:
+            out.append(low[i])
+            i += 1
+    res = "".join(out)
+    return res.capitalize() if word[:1].isupper() else res
+
+
+def _cyr_to_lat(word: str) -> str:
+    low = word.lower()
+    res = "".join(_CYR_TO_LAT.get(ch, ch) for ch in low)
+    return res.capitalize() if word[:1].isupper() else res
+
+
+def _has_cyrillic(text: str) -> bool:
+    return any("\u0400" <= ch <= "\u04ff" for ch in text)
+
+
+def _lat_ending_variants(word: str) -> list[str]:
+    low = word.lower()
+    alts: list[str] = []
+    if low.endswith("ii"):
+        alts.extend([word[:-2] + "iy", word[:-2] + "y"])
+    elif low.endswith("iy"):
+        alts.extend([word[:-2] + "ii", word[:-2] + "y"])
+    elif low.endswith("y") and len(low) > 3:
+        alts.append(word[:-1] + "i")
+    elif low.endswith("i") and len(low) > 3:
+        alts.append(word[:-1] + "y")
+    if "kh" in low:
+        alts.append(re.sub(r"kh", "h", word, flags=re.I))
+    return alts
+
+
+def generate_name_variants(name: str, limit: int = 10) -> list[str]:
+    clean = " ".join(name.strip().split())
+    if not clean:
+        return []
+    tokens = clean.split(" ")
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(v: str) -> None:
+        v = " ".join(v.strip().split())
+        if not v or v.lower() in seen or len(out) >= limit:
+            return
+        seen.add(v.lower())
+        out.append(v)
+
+    add(clean)
+    if len(tokens) == 2:
+        add(f"{tokens[1]} {tokens[0]}")
+
+    if _has_cyrillic(clean):
+        lat_tokens = [_cyr_to_lat(t) for t in tokens]
+        add(" ".join(lat_tokens))
+        if len(lat_tokens) == 2:
+            add(f"{lat_tokens[1]} {lat_tokens[0]}")
+        for alt in _lat_ending_variants(lat_tokens[0]):
+            add(" ".join([alt, *lat_tokens[1:]]))
+    else:
+        for alt in _lat_ending_variants(tokens[0]):
+            add(" ".join([alt, *tokens[1:]]))
+        ua_tokens = [_translit_seq(t, _LAT_TO_UA) for t in tokens]
+        ru_tokens = [_translit_seq(t, _LAT_TO_RU) for t in tokens]
+        if tokens[0].lower().endswith(("ii", "iy")):
+            ua_tokens[0] = _translit_seq(tokens[0][:-2], _LAT_TO_UA) + "ій"
+            ru_tokens[0] = _translit_seq(tokens[0][:-2], _LAT_TO_RU) + "ий"
+        add(" ".join(ua_tokens))
+        add(" ".join(ru_tokens))
+        if len(tokens) == 2:
+            add(f"{ua_tokens[1]} {ua_tokens[0]}")
+            add(f"{ru_tokens[1]} {ru_tokens[0]}")
+    return out
+
+
+def generate_username_patterns(name: str) -> list[str]:
+    clean = " ".join(name.strip().split())
+    if not clean:
+        return []
+    tokens = []
+    for raw in clean.split(" "):
+        lat = _cyr_to_lat(raw) if _has_cyrillic(raw) else raw
+        t = re.sub(r"[^a-z0-9]", "", lat.lower())
+        if t:
+            tokens.append(t)
+    if not tokens:
+        return []
+    if len(tokens) == 1:
+        return [tokens[0]]
+    first, last = tokens[0], tokens[-1]
+    candidates = [
+        f"{first}{last}",
+        f"{first}_{last}",
+        f"{first}.{last}",
+        f"{first[0]}{last}",
+        f"{first}{last[0]}",
+        f"{last}{first}",
+        f"{last}_{first}",
+        last,
+    ]
+    seen: set[str] = set()
+    out: list[str] = []
+    for c in candidates:
+        if c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
+
+
 if __name__ == "__main__":
     assert normalize("email", "J.Doe+shop@googlemail.com") == "jdoe@gmail.com"
     assert normalize("email", "a+b@ya.ru") == "a@yandex.ru"
@@ -99,4 +243,9 @@ if __name__ == "__main__":
     assert normalize("profile_url", "HTTPS://GitLab.com/NonFake/?utm_source=x&fbclid=123&tab=1") == "https://gitlab.com/NonFake?tab=1"
     assert normalize("phone", "00 380 (50) 123-45-67") == "+380501234567"
     assert discord_created_at("175928847299117063").startswith("2016-04-30T11:18:25")
+    vs = generate_name_variants("Yurii Klymenko")
+    assert vs[0] == "Yurii Klymenko" and "Klymenko Yurii" in vs and "Yuriy Klymenko" in vs
+    assert any(_has_cyrillic(v) for v in vs)
+    ps = generate_username_patterns("Yurii Klymenko")
+    assert "yuriiklymenko" in ps and "yurii_klymenko" in ps and "yklymenko" in ps
     print("norm ok")

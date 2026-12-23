@@ -236,6 +236,7 @@
     </div>
     <div id="nameQuick" style="display:none">
       <div class="sep"></div>
+      <button class="act" id="actDorksCtx">Dorks with context</button>
       <button class="act" id="actAsUsername">Search as username</button>
     </div>
     <div class="sep"></div>
@@ -1027,16 +1028,124 @@ $("actExtractDomain").onclick = async () => {
     hideMenus(); await loadCase();
   } catch { status("invalid url"); }
 };
-$("actAsUsername").onclick = () => {
+const SKIP_ANCHOR_HOSTS = new Set(["github.com","gitlab.com","t.me","telegram.me","youtube.com","tiktok.com","vk.com","linkedin.com","x.com","twitter.com","instagram.com","facebook.com","leetcode.com","google.com"]);
+
+function collectContextAnchors(node) {
+  // BFS 1-2 hops (undirected) + same cluster
+  const adj = new Map();
+  for (const e of state.edges) {
+    if (!adj.has(e.source_id)) adj.set(e.source_id, new Set());
+    if (!adj.has(e.target_id)) adj.set(e.target_id, new Set());
+    adj.get(e.source_id).add(e.target_id);
+    adj.get(e.target_id).add(e.source_id);
+  }
+  const near = new Set();
+  const q = [[node.id, 0]];
+  const seen = new Set([node.id]);
+  while (q.length) {
+    const [id, d] = q.shift();
+    if (d > 0) near.add(id);
+    if (d >= 2) continue;
+    for (const nxt of adj.get(id) || []) {
+      if (!seen.has(nxt)) { seen.add(nxt); q.push([nxt, d + 1]); }
+    }
+  }
+  const anchors = [];
+  const added = new Set();
+  const push = (v) => {
+    const s = String(v || "").trim();
+    if (!s || added.has(s.toLowerCase())) return;
+    added.add(s.toLowerCase());
+    anchors.push(s);
+  };
+  for (const n of state.nodes) {
+    if (n.id === node.id) continue;
+    const sameCluster = node.cluster_id && n.cluster_id === node.cluster_id;
+    if (!near.has(n.id) && !sameCluster) continue;
+    if (n.type === "location" || n.type === "domain" || n.type === "username") {
+      push(n.value);
+    } else if (n.type === "url" || n.type === "profile_url") {
+      try {
+        const h = new URL(safeUrl(n.value)).hostname.toLowerCase().replace(/^www\./, "");
+        if (h && !SKIP_ANCHOR_HOSTS.has(h)) push(h);
+      } catch {}
+    }
+  }
+  return anchors;
+}
+
+$("actDorksCtx").onclick = async () => {
   const node = ctxNode;
   hideMenus();
-  const guess = String(node.value || "").split("·")[0].trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9._-]/g, "").toLowerCase();
-  askInput("Username to pivot", guess, async (handle) => {
-    if (!handle.trim()) return;
-    const u = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: handle.trim() }) });
-    await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: node.id, target_id: u.id, edge_type: "REGISTERED_WITH" }) });
+  const data = await api(`/api/name-variants?value=${encodeURIComponent(node.value)}`);
+  const variants = data.variants || [node.value];
+  const anchors = collectContextAnchors(node);
+  openModal(`
+    <strong>Dorks with context: ${node.value}</strong>
+    <h4>Name variants</h4>
+    <div id="dvVars">${variants.map((v, i) => `<label style="display:block;margin-bottom:2px"><input type="checkbox" value="${v}" ${i < 3 ? "checked" : ""}> ${v}</label>`).join("")}</div>
+    <h4>Context anchors (1–2 hops / cluster)</h4>
+    <div id="dvAnchors">${anchors.length ? anchors.map(a => `<label style="display:block;margin-bottom:2px"><input type="checkbox" value="${a}" checked> ${a}</label>`).join("") : '<span class="muted">no nearby anchors</span>'}</div>
+    <div class="row" style="margin-top:6px"><input id="dvCustom" placeholder="Custom anchor (city, uni, company)..." style="flex:1" /></div>
+    <h4>Queries</h4>
+    <div id="dvLinks"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:8px"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>
+  `);
+  const rebuild = () => {
+    const pickedVars = [...$("dvVars").querySelectorAll("input:checked")].map(i => `"${i.value}"`);
+    const pickedAnc = [...$("dvAnchors").querySelectorAll("input:checked")].map(i => `"${i.value}"`);
+    const custom = $("dvCustom").value.trim();
+    if (custom) pickedAnc.push(`"${custom}"`);
+    const nameExpr = pickedVars.length > 1 ? `(${pickedVars.join(" OR ")})` : (pickedVars[0] || `"${node.value}"`);
+    const ancExpr = pickedAnc.length ? " " + pickedAnc.join(" ") : "";
+    const qs = [
+      ["General + context", `${nameExpr}${ancExpr}`],
+      ["LinkedIn", `site:linkedin.com/in ${nameExpr}${ancExpr}`],
+      ["Documents (PDF/DOCX/XLSX)", `(filetype:pdf OR filetype:docx OR filetype:xlsx) ${nameExpr}${ancExpr}`],
+      ["Socials", `(site:facebook.com OR site:instagram.com OR site:x.com) ${nameExpr}${ancExpr}`],
+    ];
+    $("dvLinks").innerHTML = qs.map(([label, q]) => {
+      const u = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+      return `<div class="item" style="cursor:pointer" data-u="${u}"><strong>${label}</strong><div class="muted">${q}</div></div>`;
+    }).join("");
+    $("dvLinks").querySelectorAll("[data-u]").forEach(el => {
+      el.onclick = () => window.open(el.dataset.u, "_blank", "noopener,noreferrer");
+    });
+  };
+  $("dvVars").onchange = rebuild;
+  $("dvAnchors").onchange = rebuild;
+  $("dvCustom").oninput = rebuild;
+  rebuild();
+};
+
+$("actAsUsername").onclick = async () => {
+  const node = ctxNode;
+  hideMenus();
+  const data = await api(`/api/name-variants?value=${encodeURIComponent(node.value)}`);
+  const patterns = data.username_patterns || [];
+  openModal(`
+    <strong>Username patterns: ${node.value}</strong>
+    <div style="margin:8px 0" id="upList">${patterns.map((p, i) => `<label style="display:block;margin-bottom:3px"><input type="checkbox" value="${p}" ${i < 4 ? "checked" : ""}> ${p}</label>`).join("") || '<span class="muted">no patterns</span>'}</div>
+    <div class="row" style="justify-content:flex-end;margin-bottom:0">
+      <button onclick="document.getElementById('modal').style.display='none'">Cancel</button>
+      <button id="upAddBtn" class="primary">Add selected</button>
+    </div>
+  `);
+  $("upAddBtn").onclick = async () => {
+    const picked = [...$("upList").querySelectorAll("input:checked")].map(i => i.value);
+    closeModal();
+    for (const handle of picked) {
+      const u = await api(`/api/cases/${caseId}/nodes`, {
+        method: "POST",
+        body: JSON.stringify({ type: "username", value: handle, confidence: "low" }),
+      });
+      await api(`/api/cases/${caseId}/edges`, {
+        method: "POST",
+        body: JSON.stringify({ source_id: node.id, target_id: u.id, edge_type: "MENTIONED_IN" }),
+      });
+    }
     await loadCase();
-  });
+  };
 };
 $("actEdit").onclick = () => {
   const node = ctxNode;
