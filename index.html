@@ -249,7 +249,7 @@
 
   <div id="rightRail">
     <button id="fitBtn" title="Fit to screen">Fit</button>
-    <button id="layoutBtn" title="Auto-layout">Lay</button>
+    <button id="layoutBtn" title="Auto-layout (adapts to moved cards; Shift+click = reset all)">Lay</button>
     <button id="timelineBtn" title="Timeline">Time</button>
     <button id="unknownBtn" title="Unknown queue">Queue</button>
     <button id="dorksBtn" title="Google Dorks">Dorks</button>
@@ -290,7 +290,7 @@
     <button data-mode="pencil" title="Freehand Pencil">Pencil</button>
     <button data-mode="eraser" title="Erase stroke">Erase</button>
     <span style="width:1px;height:18px;background:var(--line);margin:0 2px"></span>
-    <button id="dockLayoutBtn" title="Auto-layout (spread cards, no overlap)">Auto-layout</button>
+    <button id="dockLayoutBtn" title="Auto-layout (adapts to moved cards; Shift+click = reset all)">Auto-layout</button>
   </div>
 
   <!-- Empty canvas context menu -->
@@ -690,7 +690,7 @@ function autoLayout(force = false, onlyMissing = false) {
     ...state.nodes.filter(n => n.x != null && n.y != null).map(n => ({ kind: "node", id: n.id, x: n.x, y: n.y, pinned: !!n.pinned })),
     ...toolJobs.filter(j => j.x != null && j.y != null).map(j => ({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: !!j.pinned })),
   ];
-  if (force && prev.length) undoStack.push({ type: "move", caseId, items: prev });
+  if (!onlyMissing && prev.length) undoStack.push({ type: "move", caseId, items: prev });
 
   const confRank = (n) => {
     const c = String(n.confidence || "medium").toLowerCase();
@@ -861,27 +861,36 @@ function autoLayout(force = false, onlyMissing = false) {
       if (shouldKeep(it)) occupied.push({ x: it.obj.x, y: it.obj.y, w: it.sz.w, h: it.sz.h });
     }
   }
-  const bumpDown = (x, y, w, h) => {
-    let curY = y;
+  const findFreeY = (x, y, w, h) => {
+    const overlapsAt = (cy) => occupied.find(r =>
+      x < r.x + r.w + PAD && x + w + PAD > r.x && cy < r.y + r.h + PAD && cy + h + PAD > r.y
+    );
+    if (!overlapsAt(y)) return y;
+    let downY = y;
     for (let i = 0; i < 200; i++) {
-      const hit = occupied.find(r =>
-        x < r.x + r.w + PAD && x + w + PAD > r.x && curY < r.y + r.h + PAD && curY + h + PAD > r.y
-      );
+      const hit = overlapsAt(downY);
       if (!hit) break;
-      curY = hit.y + hit.h + PAD;
+      downY = hit.y + hit.h + PAD;
     }
-    return curY;
+    let upY = y;
+    for (let i = 0; i < 200; i++) {
+      const hit = overlapsAt(upY);
+      if (!hit) break;
+      upY = hit.y - h - PAD;
+    }
+    return Math.abs(upY - y) < Math.abs(downY - y) ? upY : downY;
   };
 
-  const place = (k, topY) => {
+  const place = (k, topY, anchorX = null) => {
     const it = itemByKey.get(k);
     const kids = childrenOf.get(k) || [];
     const totalH = subH.get(k) || it.sz.h;
-    if (!shouldKeep(it)) {
-      const x = colX.get(it.d) ?? 40;
+    const kept = shouldKeep(it);
+    if (!kept) {
+      const x = anchorX != null ? anchorX : (colX.get(it.d) ?? 40);
       let y = Math.round(topY + (totalH - it.sz.h) / 2);
       if (!force) {
-        y = bumpDown(x, y, it.sz.w, it.sz.h);
+        y = findFreeY(x, y, it.sz.w, it.sz.h);
         occupied.push({ x, y, w: it.sz.w, h: it.sz.h });
       }
       it.obj.x = x;
@@ -895,9 +904,10 @@ function autoLayout(force = false, onlyMissing = false) {
       kidsH += subH.get(ck) || szMap.get(ck).h;
       if (i < kids.length - 1) kidsH += Math.max(gapAfter(ck), gapAfter(kids[i + 1]));
     });
-    let yCursor = topY + Math.max(0, (totalH - kidsH) / 2);
+    const nextAnchorX = (kept || anchorX != null) ? (it.obj.x + it.sz.w + GAP_X_TREE) : null;
+    let yCursor = Math.round(it.obj.y + it.sz.h / 2 - kidsH / 2);
     kids.forEach((ck, i) => {
-      place(ck, yCursor);
+      place(ck, yCursor, nextAnchorX);
       yCursor += (subH.get(ck) || szMap.get(ck).h);
       if (i < kids.length - 1) yCursor += Math.max(gapAfter(ck), gapAfter(kids[i + 1]));
     });
@@ -2062,8 +2072,10 @@ $("fitBtn").onclick = () => {
   syncCamTarget();
   applyTransform();
 };
-const runRespectLayout = () => {
-  autoLayout(true, false); renderAll(); $("fitBtn").click(); status("auto-layout (Ctrl+Z to undo)");
+const runRespectLayout = (e) => {
+  const full = !!(e && e.shiftKey);
+  autoLayout(full, false); renderAll(); $("fitBtn").click();
+  status(full ? "auto-layout reset all (Ctrl+Z)" : "auto-layout adapted to moved cards (Shift+click = reset all)");
 };
 viewport.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; });
 viewport.addEventListener("drop", (e) => {
