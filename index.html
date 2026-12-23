@@ -10,7 +10,7 @@
       --line:#27272a; --line2:#3f3f46; --text:#f4f4f5; --muted:#71717a;
       --accent:#6366f1; --ok:#4ade80; --err:#f87171; --warn:#fbbf24;
     }
-    * { box-sizing:border-box; }
+    * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:#3f3f46 transparent; }
     html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-size:12px; font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; -webkit-font-smoothing:antialiased; user-select:none; }
     input,textarea,pre,.raw-box,#modal { user-select:text; }
     pre, .raw-box, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
@@ -493,12 +493,16 @@ function autoLayout(force = false) {
   const nodeById = new Map(state.nodes.map(n => [n.id, n]));
   const toSave = [];
   const visitedNodes = new Set();
-  const occupied = []; // real bounding-box list: { x, y, w, h }
-  const GAP_X = 96, GAP_Y = 20, MAX_LEAF_ROWS = 6, COL_STEP = 276;
+  const occupied = [];
+  const GAP_X = 72, GAP_Y = 18, MAX_LEAF_ROWS = 5, COL_STEP = 264;
 
+  const confRank = (n) => {
+    const c = String(n.confidence || "medium").toLowerCase();
+    return c === "high" ? 0 : c === "low" ? 2 : 1;
+  };
   const nodeSize = (id) => {
     const el = nodesLayer.querySelector(`[data-node-id="${id}"]`);
-    return { w: el ? Math.max(200, el.offsetWidth) : 230, h: el ? Math.max(54, el.offsetHeight) : 64 };
+    return { w: el ? Math.max(190, Math.min(256, el.offsetWidth)) : 220, h: el ? Math.max(52, el.offsetHeight) : 58 };
   };
   const jobSize = (id) => {
     const el = nodesLayer.querySelector(`[data-job-id="${id}"]`);
@@ -506,10 +510,9 @@ function autoLayout(force = false) {
     if (j && j.tool === "username_scan" && liveScans.has(id)) {
       return { w: el ? Math.max(418, el.offsetWidth) : 418, h: el ? Math.max(290, el.offsetHeight) : 310 };
     }
-    return { w: el ? Math.max(260, el.offsetWidth) : 260, h: el ? Math.max(140, el.offsetHeight) : 175 };
+    return { w: el ? Math.max(250, el.offsetWidth) : 260, h: el ? Math.max(104, el.offsetHeight) : 130 };
   };
 
-  // Seed occupied boxes when doing incremental layout (non-force)
   if (!force) {
     for (const n of state.nodes) {
       if (n.x != null && n.y != null) { const sz = nodeSize(n.id); occupied.push({ x: n.x, y: n.y, ...sz }); }
@@ -521,9 +524,9 @@ function autoLayout(force = false) {
 
   function placeFree(x, desiredY, w, h) {
     let y = Math.max(40, desiredY);
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 160; i++) {
       const hit = occupied.find(b =>
-        x < b.x + b.w + 24 && x + w + 24 > b.x &&
+        x < b.x + b.w + 18 && x + w + 18 > b.x &&
         y < b.y + b.h + GAP_Y && y + h + GAP_Y > b.y
       );
       if (!hit) break;
@@ -533,8 +536,9 @@ function autoLayout(force = false) {
     return { x, y };
   }
 
+  // Returns bounding box { minY, maxY, maxX } of the placed subtree
   function placeNode(node, x, y) {
-    if (visitedNodes.has(node.id)) return y;
+    if (visitedNodes.has(node.id)) return { minY: y, maxY: y + 58, maxX: x + 220 };
     visitedNodes.add(node.id);
     const sz = nodeSize(node.id);
     if (force || node.x == null || node.y == null) {
@@ -545,10 +549,19 @@ function autoLayout(force = false) {
       }
     }
     const myJobs = toolJobs.filter(j => j.node_id === node.id);
-    if (!myJobs.length) return (node.y ?? y) + sz.h + GAP_Y;
+    if (!myJobs.length) {
+      return { minY: node.y ?? y, maxY: (node.y ?? y) + sz.h, maxX: (node.x ?? x) + sz.w };
+    }
+
+    // Place empty Tool Cards first in one tight column; expanded Tool Cards right below/beside
+    const emptyJobs = myJobs.filter(j => !state.nodes.some(n => n.created_by_job_id === j.id && n.id !== node.id));
+    const richJobs = myJobs.filter(j => state.nodes.some(n => n.created_by_job_id === j.id && n.id !== node.id));
+    const orderedJobs = [...richJobs, ...emptyJobs];
 
     let jobY = node.y ?? y;
-    for (const j of myJobs) {
+    let subMinY = Infinity, subMaxY = -Infinity, subMaxX = (node.x ?? x) + sz.w;
+
+    for (const j of orderedJobs) {
       const jsz = jobSize(j.id);
       const jx = (node.x ?? x) + sz.w + GAP_X;
       if (force || j.x == null || j.y == null) {
@@ -559,54 +572,47 @@ function autoLayout(force = false) {
         }
       }
       const children = state.nodes.filter(n => n.created_by_job_id === j.id && n.id !== node.id);
-      const confRank = (n) => {
-        const c = String(n.confidence || "medium").toLowerCase();
-        return c === "high" ? 0 : c === "low" ? 2 : 1;
-      };
       const baseChildX = (j.x ?? jx) + jsz.w + GAP_X;
-      const expandedKids = children
-        .filter(ch => toolJobs.some(tj => tj.node_id === ch.id))
-        .sort((a, b) => confRank(a) - confRank(b));
-      const leafKids = children
-        .filter(ch => !toolJobs.some(tj => tj.node_id === ch.id))
-        .sort((a, b) => confRank(a) - confRank(b));
+      const expandedKids = children.filter(ch => toolJobs.some(tj => tj.node_id === ch.id)).sort((a, b) => confRank(a) - confRank(b));
+      const leafKids = children.filter(ch => !toolJobs.some(tj => tj.node_id === ch.id)).sort((a, b) => confRank(a) - confRank(b));
 
-      // Place each column from the middle row outward so high-confidence hits sit dead-center
-      const centerOrder = (count) => {
-        const mid = Math.floor((count - 1) / 2);
-        const rows = [];
-        for (let d = 0; rows.length < count; d++) {
-          if (d === 0) rows.push(mid);
-          else {
-            if (mid + d < count) rows.push(mid + d);
-            if (mid - d >= 0) rows.push(mid - d);
-          }
+      let localMinY = j.y ?? jobY, localMaxY = (j.y ?? jobY) + jsz.h, localMaxX = (j.x ?? jx) + jsz.w;
+
+      // Pack leaf results in a compact wide horizontal grid (high confidence first / leftmost)
+      if (leafKids.length) {
+        const colCount = Math.ceil(leafKids.length / MAX_LEAF_ROWS);
+        for (let col = 0; col < colCount; col++) {
+          const slice = leafKids.slice(col * MAX_LEAF_ROWS, (col + 1) * MAX_LEAF_ROWS);
+          const cx = baseChildX + col * COL_STEP;
+          slice.forEach((ch, row) => {
+            const box = placeNode(ch, cx, (j.y ?? jobY) + row * 68);
+            localMinY = Math.min(localMinY, box.minY);
+            localMaxY = Math.max(localMaxY, box.maxY);
+            localMaxX = Math.max(localMaxX, box.maxX);
+          });
         }
-        return rows;
-      };
+      }
 
-      // Each Tool Card is its own layer: high-confidence nodes occupy the inner/center slots, lower ones flow right
-      let maxLeafY = j.y ?? jobY;
-      let leafColStart = baseChildX;
-      const colCount = Math.ceil(leafKids.length / MAX_LEAF_ROWS);
-      for (let col = 0; col < colCount; col++) {
-        const slice = leafKids.slice(col * MAX_LEAF_ROWS, (col + 1) * MAX_LEAF_ROWS);
-        const rows = centerOrder(slice.length);
-        const cx = baseChildX + col * COL_STEP;
-        slice.forEach((ch, i) => {
-          const cy = (j.y ?? jobY) + rows[i] * (nodeSize(ch.id).h + GAP_Y);
-          const endY = placeNode(ch, cx, cy);
-          maxLeafY = Math.max(maxLeafY, endY);
+      // Expanded subtrees grow side-by-side to the RIGHT (instead of one giant vertical column)
+      if (expandedKids.length) {
+        let expX = leafKids.length ? localMaxX + GAP_X : baseChildX;
+        let expY = j.y ?? jobY;
+        const perCol = expandedKids.length > 3 ? 2 : 1;
+        expandedKids.forEach((ch, idx) => {
+          const box = placeNode(ch, expX, expY);
+          localMinY = Math.min(localMinY, box.minY);
+          localMaxY = Math.max(localMaxY, box.maxY);
+          localMaxX = Math.max(localMaxX, box.maxX);
+          if ((idx + 1) % perCol === 0) {
+            expX = localMaxX + GAP_X;
+            expY = j.y ?? jobY;
+          } else {
+            expY = box.maxY + GAP_Y * 2;
+          }
         });
-        leafColStart = Math.max(leafColStart, cx + COL_STEP);
       }
 
-      // Place expanded subtrees immediately right of their parent column
-      let childY = leafKids.length ? maxLeafY + 12 : (j.y ?? jobY);
-      for (const ch of expandedKids) {
-        childY = placeNode(ch, baseChildX, childY);
-      }
-      // Vertically center the Tool Card against its children fan (up + down symmetry)
+      // Center Tool Card vertically against its own children
       if ((force || !j.pinned) && children.length) {
         const minCY = Math.min(...children.map(c => c.y ?? jobY));
         const maxCY = Math.max(...children.map(c => (c.y ?? jobY) + nodeSize(c.id).h));
@@ -615,9 +621,12 @@ function autoLayout(force = false) {
         if (existing) existing.y = j.y;
         else toSave.push({ kind: "job", id: j.id, x: j.x, y: j.y, pinned: false });
       }
-      jobY = Math.max(childY, (j.y ?? jobY) + jsz.h + GAP_Y);
+      subMinY = Math.min(subMinY, j.y ?? jobY, localMinY);
+      subMaxY = Math.max(subMaxY, (j.y ?? jobY) + jsz.h, localMaxY);
+      subMaxX = Math.max(subMaxX, localMaxX);
+      jobY = Math.max(subMaxY + GAP_Y, (j.y ?? jobY) + jsz.h + GAP_Y);
     }
-    // Vertically center the parent node against its Tool Cards
+
     if ((force || !node.pinned) && myJobs.length) {
       const minJY = Math.min(...myJobs.map(j => j.y ?? y));
       const maxJY = Math.max(...myJobs.map(j => (j.y ?? y) + jobSize(j.id).h));
@@ -626,17 +635,20 @@ function autoLayout(force = false) {
       if (existing) existing.y = node.y;
       else toSave.push({ kind: "node", id: node.id, x: node.x, y: node.y, pinned: false });
     }
-    return Math.max((node.y ?? y) + sz.h + GAP_Y, jobY);
+    return { minY: Math.min(node.y ?? y, subMinY), maxY: Math.max((node.y ?? y) + sz.h, subMaxY), maxX: subMaxX };
   }
 
   const roots = state.nodes.filter(n => !n.created_by_job_id || !jobIds.has(n.created_by_job_id));
   let curY = 40;
-  for (const r of roots) curY = placeNode(r, 40, curY);
+  for (const r of roots) {
+    const box = placeNode(r, 40, curY);
+    curY = box.maxY + GAP_Y * 2;
+  }
 
   for (const j of toolJobs) {
     if (j.x == null || j.y == null) {
       const p = nodeById.get(j.node_id);
-      const psz = p ? nodeSize(p.id) : { w: 230, h: 64 };
+      const psz = p ? nodeSize(p.id) : { w: 220, h: 58 };
       const jsz = jobSize(j.id);
       const pos = placeFree((p?.x ?? 40) + psz.w + GAP_X, p?.y ?? curY, jsz.w, jsz.h);
       j.x = pos.x; j.y = pos.y; j.pinned = 0;
@@ -1510,8 +1522,8 @@ $("fitBtn").onclick = () => {
   vx = 300 - minX * vz; vy = 50 - minY * vz;
   applyTransform();
 };
-$("layoutBtn").onclick = () => { autoLayout(true); renderAll(); status("auto-layout"); };
-$("dockLayoutBtn").onclick = () => { autoLayout(true); renderAll(); status("auto-layout"); };
+$("layoutBtn").onclick = () => { autoLayout(true); renderAll(); $("fitBtn").click(); status("auto-layout"); };
+$("dockLayoutBtn").onclick = () => { autoLayout(true); renderAll(); $("fitBtn").click(); status("auto-layout"); };
 $("timelineBtn").onclick = () => {
   const dated = state.nodes.map(n => ({ ...n, ts: n.valid_from || n.created_at })).filter(n => n.ts).sort((a, b) => a.ts.localeCompare(b.ts));
   const hours = new Array(24).fill(0);
