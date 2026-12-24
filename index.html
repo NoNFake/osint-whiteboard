@@ -1773,10 +1773,9 @@ function openNodeCtx(node, x, y) {
           const matching = targetNodes.filter(n => (t.accepts || []).includes(n.type));
           const noKey = t.configured === false;
           const ran = matching.length > 0 && matching.every(n => jobs.some(j => j.node_id === n.id && j.tool === t.name && j.status === "done"));
-          const isDup = t.name === "maigret" && matching.every(n => n.type === "username");
           const cntTag = isBulk ? ` <span class="muted">(${matching.length})</span>` : "";
-          const tag = noKey ? ' <span class="muted">(no key)</span>' : isDup ? ' <span class="muted">(dup)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
-          return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran || isDup ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${cntTag}${tag}</label>`;
+          const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
+          return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${cntTag}${tag}</label>`;
         }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">${isBulk ? `Run on ${targetNodes.length} nodes` : "Run selected"}</button>`
       : `<span class="muted">no tool for ${[...typeSet].join(", ")}</span>`);
     if ($("runMatrixScanBtn") && uNodes.length) {
