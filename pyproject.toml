@@ -3,6 +3,7 @@ name = "osint-whiteboard"
 version = "0.1.0"
 description = "Local-first interactive OSINT graph board (FastAPI + SQLite + single-file HTML/Canvas UI)"
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "yurii", email = "uraklimek@gmail.com" }
 ]
