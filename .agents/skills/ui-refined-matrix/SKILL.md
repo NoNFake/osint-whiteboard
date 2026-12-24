@@ -22,3 +22,5 @@ description: Quiet tool theme for index.html — plain sans chrome, sentence cas
 - Confidence: word `high`/`low` as text, `medium` hidden.
 - Row actions (☆ ×) hidden until hover; delete turns red only on hover.
 - Blue accent replaced with neutral light grey everywhere (CSS + canvas + minimap).
+- Dynamic dot grid on `#viewport` (`updateGrid()`): tracks `vx`/`vy`/`vz` 1:1 like whiteboard.beer, centers dot via `radial-gradient(circle, ...)` shifted by `-step/2`, clamps dot radius `[0.84, 2.1]px`, and doubles `step` while `< 16px` to avoid zoomed-out moiré.
+- Zoom range `0.08–3.0`, keyboard zoom `=`/`+` and `-` (1.25× step around viewport center).

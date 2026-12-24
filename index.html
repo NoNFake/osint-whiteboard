@@ -211,7 +211,7 @@
        One loud element: the Matrix scan widget. Everything else is plain, sentence case,
        status by text colour only (no pills, dots, stripes, glass). */
     :root {
-      --bg:#141414; --dot:rgba(255,255,255,.06); --panel:#1b1b1b; --card:#1e1e1e;
+      --bg:#141414; --dot:rgba(255,255,255,.08); --panel:#1b1b1b; --card:#1e1e1e;
       --line:#2c2c2c; --line2:#3a3a3a; --text:#e6e6e6; --muted:#8f8f8f;
       --accent:#e6e6e6; --ok:#e6e6e6; --warn:#d9a43a; --err:#e5484d;
       --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -465,6 +465,7 @@ function startCamLerp() {
     const done = Math.abs(tvx - vx) < 0.2 && Math.abs(tvy - vy) < 0.2 && Math.abs(tvz - vz) < 0.001;
     if (done) { vx = tvx; vy = tvy; vz = tvz; }
     world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+    updateGrid();
     renderEdges();
     updateMinimapViewport();
     lerpRaf = done ? 0 : requestAnimationFrame(tick);
@@ -506,13 +507,31 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
+let _lastGridKey = "";
+function updateGrid() {
+  let step = 32 * vz;
+  while (step < 16) step *= 2;
+  const r = Math.max(0.84, Math.min(2.1, 1.4 * vz));
+  const ox = (((vx - step / 2) % step) + step) % step;
+  const oy = (((vy - step / 2) % step) + step) % step;
+  viewport.style.backgroundSize = `${step}px ${step}px`;
+  viewport.style.backgroundPosition = `${ox}px ${oy}px`;
+  const rk = r.toFixed(2);
+  if (rk !== _lastGridKey) {
+    _lastGridKey = rk;
+    viewport.style.backgroundImage = `radial-gradient(circle, var(--dot) ${rk}px, transparent ${(r + 0.7).toFixed(2)}px)`;
+  }
+}
+updateGrid();
+
 let tfRaf = 0;
 function applyTransform() {
   if (tfRaf) return;
   tfRaf = requestAnimationFrame(() => {
     tfRaf = 0;
-    // O4: during active pan/zoom, ONLY touch GPU transform + viewport edges canvas + minimap div
+    // O4: during active pan/zoom, ONLY touch GPU transform + grid + viewport edges canvas + minimap div
     world.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vz})`;
+    updateGrid();
     renderEdges();
     updateMinimapViewport();
   });
@@ -1545,7 +1564,7 @@ viewport.addEventListener("wheel", (e) => {
   markPerf("wheel_zoom");
   cancelAnimationFrame(camAnim);
   const factor = Math.max(0.75, Math.min(1.32, Math.exp(-e.deltaY * 0.0022)));
-  const nz = Math.max(0.08, Math.min(2.0, tvz * factor));
+  const nz = Math.max(0.08, Math.min(3.0, tvz * factor));
   tvx = e.clientX - (e.clientX - tvx) * (nz / tvz);
   tvy = e.clientY - (e.clientY - tvy) * (nz / tvz);
   tvz = nz;
@@ -2340,6 +2359,17 @@ document.addEventListener("keydown", async (e) => {
       }
       await loadCase();
     }
+  }
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "=" || e.key === "+" || e.key === "-")) {
+    e.preventDefault();
+    cancelAnimationFrame(camAnim);
+    const factor = e.key === "-" ? 1 / 1.25 : 1.25;
+    const nz = Math.max(0.08, Math.min(3.0, tvz * factor));
+    const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+    tvx = cx - (cx - tvx) * (nz / tvz);
+    tvy = cy - (cy - tvy) * (nz / tvz);
+    tvz = nz;
+    startCamLerp();
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) {
     e.preventDefault();
