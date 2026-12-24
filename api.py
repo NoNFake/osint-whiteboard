@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -13,8 +14,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from core.db import Database
@@ -40,6 +41,34 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="osint-whiteboard", lifespan=lifespan)
+
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+
+def _debug_enabled() -> bool:
+    return os.getenv("OSINT_DEBUG", "").lower() in {"1", "true", "yes"}
+
+
+def _extract_host(raw_host: str) -> str:
+    host = raw_host.strip().lower()
+    if host.startswith("["):
+        return host[1:].split("]", 1)[0]
+    return host.split(":", 1)[0]
+
+
+@app.middleware("http")
+async def security_middleware(request: Request, call_next):
+    host = _extract_host(request.headers.get("host", ""))
+    if host and host not in ALLOWED_HOSTS:
+        return JSONResponse({"detail": "Invalid Host header"}, status_code=400)
+    token = os.getenv("OSINT_TOKEN", "").strip()
+    if token and request.url.path.startswith("/api/"):
+        auth = request.headers.get("authorization", "")
+        bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        provided = bearer or request.query_params.get("token", "")
+        if not hmac.compare_digest(provided, token):
+            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return await call_next(request)
 
 
 class CaseIn(BaseModel):
@@ -147,12 +176,12 @@ async def health() -> dict[str, str]:
 
 @app.get("/api/config")
 async def get_config() -> dict[str, bool]:
-    return {"debug": os.getenv("OSINT_DEBUG", "").lower() in {"1", "true", "yes"}}
+    return {"debug": _debug_enabled()}
 
 
 @app.post("/api/perf/log")
 async def log_perf(payload: dict[str, Any]) -> dict[str, bool]:
-    if os.getenv("OSINT_DEBUG", "").lower() not in {"1", "true", "yes"}:
+    if not _debug_enabled():
         return {"ok": False}
     with open("perf.log", "a", encoding="utf-8") as f:
         f.write(json.dumps(payload, ensure_ascii=False) + "\n")
@@ -161,6 +190,8 @@ async def log_perf(payload: dict[str, Any]) -> dict[str, bool]:
 
 @app.get("/api/perf/log")
 async def read_perf_log(limit: int = 50) -> list[dict[str, Any]]:
+    if not _debug_enabled():
+        return []
     p = Path("perf.log")
     if not p.exists():
         return []
@@ -476,12 +507,14 @@ async def image_meta_ocr(node_id: int) -> dict[str, Any]:
 
 
 @app.get("/api/vault/{sha256}")
-async def read_vault(sha256: str) -> PlainTextResponse:
+async def read_vault(sha256: str, raw: bool = False):
     if not re.fullmatch(r"[a-f0-9]{64}", sha256):
         raise HTTPException(status_code=400, detail="Invalid sha256")
     path = runner.vault_dir / f"{sha256}.bin"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Artifact not found")
+    if raw:
+        return FileResponse(path, media_type="application/octet-stream", filename=f"{sha256}.bin")
     data = path.read_bytes()[:200_000]
     return PlainTextResponse(data.decode("utf-8", errors="replace"))
 

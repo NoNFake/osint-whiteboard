@@ -21,11 +21,11 @@
 - **Скилл:** `.agents/skills/api-security-and-cleanup/SKILL.md`
 - **Гипотеза:** если закрыть `GET /api/perf/log` под `OSINT_DEBUG`, добавить проверку `Host` / опционального `OSINT_TOKEN` (Bearer/query) и убрать мёртвые заглушки, случайный сайт или сетевой скан не сможет дёрнуть `subprocess` или прочитать `vault/`.
 - **Шаги:**
-  - [ ] `api.py`: закрыть `GET /api/perf/log` проверкой `OSINT_DEBUG` (сейчас закрыт только `POST` на строке 155).
-  - [ ] `api.py`: добавить middleware проверки `Host` (`127.0.0.1` / `localhost` / `testserver`) и опционального `OSINT_TOKEN` (если задан в env — требовать `Authorization: Bearer <token>` или `?token=<token>` для `/api/*`).
-  - [ ] `api.py`: для `GET /api/vault/{sha256}` корректно отдавать бинарники (без обрезки/порчи UTF-8 при `?raw=1` или `FileResponse` по MIME).
-  - [ ] `git rm --cached OSINT_PLAN.md` (файл есть в `.gitignore`, но всё ещё отслеживается git).
-  - [ ] `src/osint_whiteboard/__init__.py`: заменить заглушку `print("Hello from osint-whiteboard!")` на запуск `uvicorn api:app` (или удалить `[project.scripts]` и `src/`, если CLI не нужен).
+  - [x] `api.py`: закрыть `GET /api/perf/log` проверкой `OSINT_DEBUG` (сейчас закрыт только `POST` на строке 155).
+  - [x] `api.py`: добавить middleware проверки `Host` (`127.0.0.1` / `localhost` / `testserver`) и опционального `OSINT_TOKEN` (если задан в env — требовать `Authorization: Bearer <token>` или `?token=<token>` для `/api/*`).
+  - [x] `api.py`: для `GET /api/vault/{sha256}` корректно отдавать бинарники (без обрезки/порчи UTF-8 при `?raw=1` или `FileResponse` по MIME).
+  - [x] `git rm --cached OSINT_PLAN.md` (файл есть в `.gitignore`, но всё ещё отслеживается git).
+  - [x] `src/osint_whiteboard/__init__.py`: заменить заглушку `print("Hello from osint-whiteboard!")` на запуск `uvicorn api:app` (или удалить `[project.scripts]` и `src/`, если CLI не нужен).
 - **Проверка:**
   - `git ls-files OSINT_PLAN.md` → пусто.
   - `OSINT_TOKEN=secret` + `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/cases` → `401`.
