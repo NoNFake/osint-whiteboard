@@ -1,20 +1,24 @@
 ---
 name: ui-refined-matrix
-description: Refined x Matrix-scan theme for index.html — monospace, monochrome white accent, glass panels, confidence as left stripe, type glyphs via data-type.
+description: Quiet tool theme for index.html — plain sans chrome, sentence case, status by text colour only; Matrix scan widget stays the single loud element. Lists the "AI-looking" tells to avoid.
 ---
 
 # ui-refined-matrix
 
-**Goal:** apply the Matrix-scan look (mono, uppercase micro-labels, white = found, amber = unknown) across the whole UI, plus "Refined" polish.
+**Goal:** non-generic UI. Follows anthropics/skills `frontend-design`: spend boldness in one place (Matrix scan widget), keep the rest quiet.
+
+**Rejected by user (do NOT bring back)**
+- Inset/left accent stripes (active case, confidence stripe on cards).
+- Outlined coloured pills/badges (`ERROR`, `FOUND`, `H/M/L`).
+- Bordered icon buttons (☆ ×), ALL-CAPS tracked button labels.
+- Status dots (status bar, job list, layers).
+- Also avoided: glass/blur, `#` eyebrows, glyph prefixes, mono for UI chrome.
 
 **Implementation**
-- One override block at the end of `<style>` ("Refined x Matrix-scan theme"); old rules untouched -> easy revert.
-- Blue accent `#6c8cd5` / `108,140,213` globally replaced with white (CSS + canvas edges + minimap).
-- Confidence = 2px left stripe (high white, medium gray, low amber), no background tint.
-- `el.dataset.type = n.type` on node cards -> per-type glyph via `.node-card[data-type=..] .node-type::before`.
-- Glass panels: `backdrop-filter: blur(12px)` on panels, dock, menus, modal.
-- Fonts are local stack only (JetBrains Mono -> ui-monospace), no CDN (OPSEC/offline).
-
-**Gotchas**
-- Keep `--muted` >= `#9a9aa1`; darker made type headers, chevrons, delete icons unreadable.
-- Notes keep sans font for longer free text.
+- One override block at end of `<style>` ("Quiet tool theme").
+- Sans for chrome, mono only for data (node values, chips, raw, job target, scan).
+- Buttons ghost by default, hover bg; `.active` = slightly lighter bg; `.primary` = filled light.
+- Status = text colour: neutral ok, amber warn, red error. `.badge` lowercased + `::first-letter` upper.
+- Confidence: word `high`/`low` as text, `medium` hidden.
+- Row actions (☆ ×) hidden until hover; delete turns red only on hover.
+- Blue accent replaced with neutral light grey everywhere (CSS + canvas + minimap).
