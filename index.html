@@ -1448,7 +1448,7 @@ function renderGroups() {
       e.preventDefault();
       const startX = e.clientX, startY = e.clientY;
       const startVx = vx, startVy = vy;
-      const frameOX = minX - PAD_X, frameOY = minY - PAD_TOP;
+      const frameOX = parseFloat(frame.style.left) || 0, frameOY = parseFloat(frame.style.top) || 0;
       const group = members.map(obj => ({
         kind: "node",
         obj,
@@ -1482,6 +1482,7 @@ function renderGroups() {
             items: group.map(g => ({ kind: "node", id: g.obj.id, x: g.ox, y: g.oy, pinned: g.opinned })),
           });
           api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: group.map(g => ({ id: g.obj.id, kind: "node", x: g.obj.x, y: g.obj.y, pinned: true })) }) });
+          renderGroups();
         }
       };
     };
