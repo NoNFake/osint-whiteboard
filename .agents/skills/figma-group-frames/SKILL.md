@@ -8,6 +8,7 @@ description: Figma-style translucent background group frames rendered behind nod
 - **Goal**: Visually wrap selected nodes into a Figma-like background frame with a title header without adding new DB tables or API endpoints.
 - **Decision**: Reused existing `clusters` + `nodes.cluster_id` + `PATCH /api/nodes/positions`. Added `#groupsLayer` (`z-index: 0`) behind `#nodesLayer` (`z-index: 1`) and `renderGroups()` in `index.html`.
 - **Behavior**:
-  - Frame bounds auto-fit visible member nodes with padding (`PAD_X: 20`, `PAD_TOP: 40`, `PAD_BOT: 20`) and resize live during node drag.
-  - Frame body uses `pointer-events: none` so normal canvas panning/box-selection keeps working; `.group-header` handles click (select group) and drag (move group + undo entry).
+  - Frame bounds auto-fit visible member nodes with uniform padding (`18px`) and resize live during node drag.
+  - `.group-header` sits cleanly above the frame (`top: -26px; left: 0;`) and per-card `.cluster-pill` badges were removed from `node-card` so nothing overlaps or blocks pointer events on the header.
+  - Frame body uses `pointer-events: none`; `.group-header` handles click (select group) and drag (move group + undo entry).
 - **Gotchas**: Color tint uses native CSS `color-mix(in srgb, ...)`.
