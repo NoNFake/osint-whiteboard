@@ -68,10 +68,10 @@
 - **Скилл:** `.agents/skills/infra-pivots-and-dedup/SKILL.md`
 - **Гипотеза:** отказ от дубля сканера ников упростит поддержку, а `tools/crt_sh/` и `tools/trackers/` закроют главный пробел в инфра-разведке.
 - **Шаги:**
-  - [ ] **Решение перед выполнением:** оставить `core/username_scan.py` (быстрее, `curl_cffi`, Matrix-виджет) и удалить `tools/maigret/` (либо оставить оба только если `maigret` реально нужен отдельно).
-  - [ ] Создать `tools/crt_sh/manifest.json` + `tools/crt_sh/run.py` (PEP 723, `crt.sh/?q=<domain>&output=json`, таймаут, `vault/<sha256>.bin`, `if __name__ == "__main__"`).
-  - [ ] Создать `tools/trackers/manifest.json` + `tools/trackers/run.py` (PEP 723, пассивный поиск GA `G-*`/`UA-*`, Yandex Metrika, AdSense `pub-*` в HTML).
-  - [ ] Обновить `README.md` (фактическое количество тулз).
+  - [x] **Решение перед выполнением:** оставить `core/username_scan.py` (быстрее, `curl_cffi`, Matrix-виджет) и удалить `tools/maigret/` (либо оставить оба только если `maigret` реально нужен отдельно).
+  - [x] Создать `tools/crt_sh/manifest.json` + `tools/crt_sh/run.py` (PEP 723, `crt.sh/?q=<domain>&output=json`, таймаут, `vault/<sha256>.bin`, `if __name__ == "__main__"`).
+  - [x] Создать `tools/trackers/manifest.json` + `tools/trackers/run.py` (PEP 723, пассивный поиск GA `G-*`/`UA-*`, Yandex Metrika, AdSense `pub-*` в HTML).
+  - [x] Обновить `README.md` (фактическое количество тулз).
 - **Проверка:**
   - `uv run tools/crt_sh/run.py example.com --vault-dir ./vault` → валидный JSON контракта.
   - `uv run tools/trackers/run.py https://example.com --vault-dir ./vault` → валидный JSON контракта.
