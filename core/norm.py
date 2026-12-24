@@ -235,6 +235,84 @@ def generate_username_patterns(name: str) -> list[str]:
     return out
 
 
+_HANDLE_CAMEL_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|\d+|[^\W\d_]+", re.UNICODE)
+
+
+def _collapse_doubled_consonants(tok: str) -> str:
+    return re.sub(r"([bcdfghjklmnpqrstvwxyz])\1+", r"\1", tok)
+
+
+def generate_handle_variants(handle: str, max_variants: int = 24) -> list[str]:
+    """Generate realistic username permutations from a single handle."""
+    stripped = handle.strip().lstrip("@")
+    if not stripped:
+        return []
+    tokens: list[str] = []
+    for part in re.split(r"[_\-.\s]+", stripped):
+        if not part:
+            continue
+        lat = _cyr_to_lat(part) if _has_cyrillic(part) else part
+        for sub in _HANDLE_CAMEL_RE.findall(lat) or [lat]:
+            clean_tok = re.sub(r"[^a-z0-9]", "", sub.lower())
+            if clean_tok:
+                tokens.append(clean_tok)
+    if not tokens:
+        return []
+
+    base_low = re.sub(r"[^a-z0-9_.-]", "", stripped.lower()).strip(".-")
+    joined = "".join(tokens)
+    cands: list[str] = [joined]
+    if len(tokens) >= 2:
+        for sep in ("_", ".", "-"):
+            cands.append(sep.join(tokens))
+        cands.append(f"{tokens[0]}_{tokens[-1][0]}")
+        cands.append(f"{tokens[0]}{tokens[-1][0]}")
+        if len(tokens) == 2:
+            cands.append(f"{tokens[1]}_{tokens[0]}")
+            cands.append(f"{tokens[1]}{tokens[0]}")
+            cands.append(f"{tokens[1]}.{tokens[0]}")
+        collapsed = [_collapse_doubled_consonants(t) for t in tokens]
+        if collapsed != tokens:
+            for orig_t, col_t in zip(tokens, collapsed):
+                if col_t != orig_t and len(col_t) >= 3:
+                    cands.append(col_t)
+            cands.append("_".join(collapsed))
+            cands.append("".join(collapsed))
+            if len(collapsed) == 2:
+                cands.append(f"{collapsed[1]}_{collapsed[0]}")
+                cands.append(f"{collapsed[1]}{collapsed[0]}")
+                cands.append(f"{collapsed[1]}.{collapsed[0]}")
+        cands.append(f"_{'_'.join(tokens)}_")
+        if len(tokens) == 2:
+            cands.append(f"_{tokens[1]}_{tokens[0]}_")
+        if collapsed != tokens and len(collapsed) == 2:
+            cands.append(f"_{collapsed[1]}_{collapsed[0]}_")
+            cands.append(f"_{collapsed[0]}_{collapsed[1]}_")
+        if len(tokens[0]) >= 4:
+            cands.append(tokens[0])
+    else:
+        col_single = _collapse_doubled_consonants(tokens[0])
+        if col_single != tokens[0] and len(col_single) >= 3:
+            cands.append(col_single)
+        cands.append(f"_{joined}_")
+
+    for pre in ("its_", "the_", "real_"):
+        cands.append(f"{pre}{joined}")
+    for suf in ("_official", "_dev", "dev", "01", "1", "xx"):
+        cands.append(f"{joined}{suf}")
+
+    out: list[str] = []
+    seen: set[str] = {base_low} if base_low else set()
+    for c in cands:
+        clean = re.sub(r"[^a-z0-9_.-]", "", c).strip(".-")
+        if len(clean.strip("_")) >= 2 and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+            if len(out) >= max_variants:
+                break
+    return out
+
+
 if __name__ == "__main__":
     assert normalize("email", "J.Doe+shop@googlemail.com") == "jdoe@gmail.com"
     assert normalize("email", "a+b@ya.ru") == "a@yandex.ru"
@@ -248,4 +326,6 @@ if __name__ == "__main__":
     assert any(_has_cyrillic(v) for v in vs)
     ps = generate_username_patterns("Yurii Klymenko")
     assert "yuriiklymenko" in ps and "yurii_klymenko" in ps and "yklymenko" in ps
+    hv = generate_handle_variants("Shadd_Di")
+    assert "shadddi" in hv and "di_shadd" in hv and "di_shad" in hv and "_di_shad_" in hv, hv
     print("norm ok")
