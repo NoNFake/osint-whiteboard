@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from core.db import Database
 from core.ioc import extract_iocs
-from core.norm import generate_name_variants, generate_username_patterns
+from core.norm import generate_handle_variants, generate_name_variants, generate_username_patterns
 from core.runner import ToolRunner
 from core.sse import EventBus
 from core.username_scan import stream_username_scan
@@ -183,6 +183,7 @@ async def name_variants(value: str) -> dict[str, list[str]]:
     return {
         "variants": generate_name_variants(value),
         "username_patterns": generate_username_patterns(value),
+        "handle_variants": generate_handle_variants(value),
     }
 
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>osint-whiteboard v2</title>
+  <title>osint-whiteboard</title>
   <style>
     :root {
       --bg:#0a0a0c; --dot:rgba(255,255,255,0.07); --panel:rgba(19,19,22,.88); --card:#131316;
@@ -220,7 +220,7 @@
 
   <aside id="leftPanel">
     <div class="row" style="justify-content:space-between">
-      <strong style="letter-spacing:.03em">osint-board v2</strong>
+      <strong style="letter-spacing:.03em">osint-board</strong>
       <button id="newCaseBtn">+ Case</button>
     </div>
     <div id="newCaseRow" class="row" style="display:none">
@@ -318,6 +318,10 @@
       <button class="act" id="actDorksCtx">Dorks with context</button>
       <button class="act" id="actAsUsername">Search as username</button>
       <button class="act" id="actRegistries">Open registries</button>
+    </div>
+    <div id="usernameQuick" style="display:none">
+      <div class="sep"></div>
+      <button class="act" id="actNickVariants">Generate nick variants</button>
     </div>
     <div class="sep"></div>
     <button class="act" id="actEdit">Edit text</button>
@@ -1648,9 +1652,9 @@ function openNodeCtx(node, x, y) {
       await loadCase();
     };
   } else {
-    const uNode = node.type === "username" ? node : targetNodes.find(n => n.type === "username");
-    const matrixBtn = uNode
-      ? `<button class="act" id="runMatrixScanBtn" style="color:#fafafa;font-weight:600">Matrix scan (curl_cffi)</button><div class="sep"></div>`
+    const uNodes = targetNodes.filter(n => n.type === "username");
+    const matrixBtn = uNodes.length
+      ? `<button class="act" id="runMatrixScanBtn" style="color:#fafafa;font-weight:600">Matrix scan (curl_cffi)${uNodes.length > 1 ? ` (${uNodes.length})` : ""}</button><div class="sep"></div>`
       : "";
     $("subCheck").innerHTML = matrixBtn + (compat.length
       ? compat.map(t => {
@@ -1663,8 +1667,11 @@ function openNodeCtx(node, x, y) {
           return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran || isDup ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${cntTag}${tag}</label>`;
         }).join("") + `<button id="runChecksBtn" class="primary" style="width:100%;margin-top:6px">${isBulk ? `Run on ${targetNodes.length} nodes` : "Run selected"}</button>`
       : `<span class="muted">no tool for ${[...typeSet].join(", ")}</span>`);
-    if ($("runMatrixScanBtn") && uNode) {
-      $("runMatrixScanBtn").onclick = () => { hideMenus(); startMatrixScan(uNode); };
+    if ($("runMatrixScanBtn") && uNodes.length) {
+      $("runMatrixScanBtn").onclick = () => {
+        hideMenus();
+        startMatrixScanBatch(uNodes);
+      };
     }
     if ($("runChecksBtn")) {
       $("runChecksBtn").onclick = async () => {
@@ -1687,6 +1694,7 @@ function openNodeCtx(node, x, y) {
   }
   $("urlQuick").style.display = (node.type === "profile_url" || node.type === "url") ? "block" : "none";
   $("nameQuick").style.display = (node.type === "display_name" || node.type === "person" || node.type === "company") ? "block" : "none";
+  $("usernameQuick").style.display = (!isBulk && node.type === "username") ? "block" : "none";
   $("actRemoveCluster").style.display = targetNodes.some(n => n.cluster_id) ? "block" : "none";
   $("subAddCluster").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
@@ -1846,6 +1854,53 @@ $("actAsUsername").onclick = async () => {
     }
     await loadCase();
   };
+};
+
+$("actNickVariants").onclick = async () => {
+  const node = ctxNode;
+  hideMenus();
+  const data = await api(`/api/name-variants?value=${encodeURIComponent(node.value)}`);
+  const variants = data.handle_variants || [];
+  openModal(`
+    <strong>Nick variants: ${esc(node.value)}</strong>
+    <div class="row" style="margin:6px 0 4px;gap:6px">
+      <button id="nvAll" style="font-size:11px;padding:2px 8px">All</button>
+      <button id="nvNone" style="font-size:11px;padding:2px 8px">None</button>
+    </div>
+    <div style="margin:6px 0;max-height:260px;overflow:auto" id="nvList">
+      ${variants.map((v, i) => `<label style="display:block;margin-bottom:3px"><input type="checkbox" value="${esc(v)}" ${i < 6 ? "checked" : ""}> ${esc(v)}</label>`).join("") || '<span class="muted">no variants</span>'}
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-bottom:0;gap:6px">
+      <button onclick="document.getElementById('modal').style.display='none'">Cancel</button>
+      <button id="nvAddBtn" class="primary">Add selected</button>
+      <button id="nvScanBtn" class="primary">Add &amp; scan</button>
+    </div>
+  `);
+  $("nvAll").onclick = () => { $("nvList").querySelectorAll("input").forEach(i => { i.checked = true; }); };
+  $("nvNone").onclick = () => { $("nvList").querySelectorAll("input").forEach(i => { i.checked = false; }); };
+  const addSelected = async (andScan) => {
+    const picked = [...$("nvList").querySelectorAll("input:checked")].map(i => i.value);
+    closeModal();
+    if (!picked.length) return;
+    const created = [];
+    for (const handle of picked) {
+      const u = await api(`/api/cases/${caseId}/nodes`, {
+        method: "POST",
+        body: JSON.stringify({ type: "username", value: handle, confidence: "low" }),
+      });
+      await api(`/api/cases/${caseId}/edges`, {
+        method: "POST",
+        body: JSON.stringify({ source_id: node.id, target_id: u.id, edge_type: "MENTIONED_IN" }),
+      });
+      created.push(u);
+    }
+    await loadCase();
+    if (andScan) {
+      startMatrixScanBatch(created);
+    }
+  };
+  $("nvAddBtn").onclick = () => addSelected(false);
+  $("nvScanBtn").onclick = () => addSelected(true);
 };
 
 $("actRegistries").onclick = () => {
@@ -2291,6 +2346,7 @@ function fmtMMSS(sec) {
 }
 
 function startMatrixScan(node) {
+  return new Promise((resolve) => {
   const tip = $("scanTip");
   const root = document.createElement("div");
   root.className = "scan-embed";
@@ -2404,8 +2460,33 @@ function startMatrixScan(node) {
     const top = Object.entries(scan.catFound).sort((a, b) => b[1] - a[1])[0];
     elSum.textContent = `${String(d.found).padStart(3, "0")} found in ${tStr}` + (top ? ` · top: ${top[0]}` : "");
     await loadCase();
+    resolve();
   });
-  es.onerror = () => { es.close(); clearInterval(timer); elState.textContent = "STOPPED"; };
+  es.onerror = () => { es.close(); clearInterval(timer); elState.textContent = "STOPPED"; resolve(); };
+  });
+}
+
+async function startMatrixScanBatch(nodes, concurrency = 3) {
+  const list = [...nodes];
+  if (!list.length) return;
+  if (list.length === 1) {
+    status(`matrix scan: ${list[0].value}`);
+    await startMatrixScan(list[0]);
+    return;
+  }
+  let idx = 0, done = 0;
+  status(`matrix scan: 0/${list.length} queued...`);
+  const worker = async () => {
+    while (idx < list.length) {
+      const cur = list[idx++];
+      status(`matrix scan: ${done}/${list.length} · ${cur.value}`);
+      await startMatrixScan(cur);
+      done++;
+      status(`matrix scan: ${done}/${list.length}`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, worker));
+  status(`matrix scan done: ${done}/${list.length}`);
 }
 
 // ---------- Live Perf / Debug HUD (OSINT_DEBUG=1, ?debug=1, F2, Ctrl+Shift+D) ----------
