@@ -110,3 +110,7 @@ uv run python -m tests.stress_1000
 - `.gitignore` excludes `osint.db*`, `vault/`, `snapshots/`, `perf.log`, and `.env`.
 - `api.py` has **no authentication**. Do not expose port `8000` directly to the internet. Put Cloudflare Access or HTTP Basic Auth in front of it if you host it remotely.
 - Sites with login walls or anti-bot gates (for example, LinkedIn) return `unknown` (`login_wall`) with manual links. The scanner does not try to bypass them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
