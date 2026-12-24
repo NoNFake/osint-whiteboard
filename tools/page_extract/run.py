@@ -496,7 +496,7 @@ def main() -> None:
                 emit("linkedin_manual_fallback", "unknown", "low", {
                     "url": url,
                     "reason": "login_wall",
-                    "note": "Use Open URL + browser clipper, or check archive/search links",
+                    "note": "Use Open URL + Bulk IOC paste, or check archive/search links",
                     "valid_from": now(),
                     "valid_to": None,
                 }, pivots)
