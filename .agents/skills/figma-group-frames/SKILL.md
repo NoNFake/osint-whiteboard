@@ -11,4 +11,5 @@ description: Figma-style translucent background group frames rendered behind nod
   - Frame bounds auto-fit visible member nodes with uniform padding (`18px`) and resize live during node drag.
   - `.group-header` sits cleanly above the frame (`top: -26px; left: 0;`) and per-card `.cluster-pill` badges were removed from `node-card` so nothing overlaps or blocks pointer events on the header.
   - Both `.group-frame` background and `.group-header` share `startGroupDrag()` (`pointer-events: auto; cursor: grab;`) to drag all member nodes **without** selecting them.
+  - Double-click `.group-header` or right-click `.group-frame` opens `openEditClusterModal()` to rename and recolor the cluster via `PATCH /api/clusters/{id}` (`core/db.py:update_cluster`).
 - **Gotchas**: Never call `renderGroups()` inside `startGroupDrag`'s `onpointermove` — clearing `#groupsLayer.innerHTML` destroys the dragged handle and breaks pointer capture. Update `frame.style.left`/`top` directly using `parseFloat(frame.style.left`/`top)` (NOT stale closure `minX`/`minY`) and call `renderGroups()` once on `onpointerup`. Color tint uses native CSS `color-mix(in srgb, ...)`.

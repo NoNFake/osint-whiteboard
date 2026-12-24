@@ -494,6 +494,22 @@ class Database:
         await self.db.commit()
         return {"id": int(cur.lastrowid), "case_id": case_id, "name": name, "color": color, "created_at": ts}
 
+    async def update_cluster(self, cluster_id: int, *, name: str | None = None, color: str | None = None) -> dict[str, Any] | None:
+        sets: list[str] = []
+        vals: list[Any] = []
+        if name is not None:
+            sets.append("name = ?")
+            vals.append(name.strip())
+        if color is not None:
+            sets.append("color = ?")
+            vals.append(color.strip())
+        if sets:
+            vals.append(cluster_id)
+            await self.db.execute(f"UPDATE clusters SET {', '.join(sets)} WHERE id = ?", vals)
+            await self.db.commit()
+        row = await (await self.db.execute("SELECT * FROM clusters WHERE id = ?", (cluster_id,))).fetchone()
+        return dict(row) if row else None
+
     async def add_comment(self, case_id: int, node_id: int, text: str) -> dict[str, Any]:
         ts = utcnow()
         cur = await self.db.execute(
