@@ -115,6 +115,11 @@ class ClusterIn(BaseModel):
     color: str = "#71717A"
 
 
+class ClusterPatch(BaseModel):
+    name: str | None = None
+    color: str | None = None
+
+
 class CommentIn(BaseModel):
     case_id: int
     text: str
@@ -377,6 +382,15 @@ async def patch_node(node_id: int, body: NodePatch) -> dict[str, Any]:
 async def create_cluster(case_id: int, body: ClusterIn) -> dict[str, Any]:
     cluster = await db.create_cluster(case_id, body.name, body.color)
     bus.publish({"type": "cluster", "case_id": case_id, "cluster_id": cluster["id"]})
+    return cluster
+
+
+@app.patch("/api/clusters/{cluster_id}")
+async def patch_cluster(cluster_id: int, body: ClusterPatch) -> dict[str, Any]:
+    cluster = await db.update_cluster(cluster_id, name=body.name, color=body.color)
+    if not cluster:
+        raise HTTPException(status_code=404, detail="Cluster not found")
+    bus.publish({"type": "cluster", "case_id": cluster["case_id"], "cluster_id": cluster_id})
     return cluster
 
 
