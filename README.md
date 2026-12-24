@@ -33,7 +33,7 @@ Local OSINT graph board. It uses FastAPI, SQLite (WAL/FTS5), and one HTML/Canvas
   - Nick variants generator (`core/norm.py`): right-click a `username` node and select **Generate nick variants** to add and scan similar handles.
   - Local `image` nodes save to `snapshots/<sha256>.<ext>`. The board sends zero external image requests on load.
   - Perceptual hash (`pHash`) links matching avatars with `same_avatar` edges (Hamming distance `<= 6`). Includes reverse image search links and `exiftool` + `tesseract` output.
-  - Browser clipper (`clipper/bookmarklet.js`) saves page snapshots to `vault/`.
+  - Bulk IOC paste modal extracts entities via `core/ioc.py`. (`POST /api/clip` remains available for local scripts.)
   - Regex IOC extractor (`core/ioc.py`) ignores date timestamps.
 
 - **Export and debug HUD**
@@ -88,7 +88,6 @@ core/
   sse.py               Batched SSE event bus
   username_scan.py     Async curl_cffi + WhatsMyName scanner
 tools/                 21 OSINT plugins (manifest.json + run.py)
-clipper/bookmarklet.js One-click browser clipper
 tests/stress_1000.py   1,200-node / 1,500-edge SQLite and SSE stress test
 docs/preview.jpeg      Board screenshot
 ```
