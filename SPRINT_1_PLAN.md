@@ -53,9 +53,9 @@
 - **Скилл:** `.agents/skills/export-zip-manifest/SKILL.md`
 - **Гипотеза:** выгрузка `?format=zip` (stdlib `zipfile`, без новых зависимостей) с `report.md`, `manifest.sha256` и нужными файлами из `vault/` / `snapshots/` (строго без `sensitivity="restricted"`) позволит сдавать кейс как проверяемый пакет улик.
 - **Шаги:**
-  - [ ] `api.py` (`GET /api/cases/{case_id}/export`): добавить ветку `format == "zip"`.
-  - [ ] Внутри архива: `report.md` (с датой экспорта, источником, `sha256` и относительными путями), `evidence/<file>`, `manifest.sha256`.
-  - [ ] Строго исключить все узлы/рёбра/комментарии с `sensitivity == "restricted"` и их файлы.
+  - [x] `api.py` (`GET /api/cases/{case_id}/export`): добавить ветку `format == "zip"`.
+  - [x] Внутри архива: `report.md` (с датой экспорта, источником, `sha256` и относительными путями), `evidence/<file>`, `manifest.sha256`.
+  - [x] Строго исключить все узлы/рёбра/комментарии с `sensitivity == "restricted"` и их файлы.
 - **Проверка:**
   - `unzip -l export.zip` показывает `report.md`, `manifest.sha256`, `evidence/*`.
   - `sha256sum -c manifest.sha256` → 100% OK.

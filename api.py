@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from core.db import Database
@@ -547,7 +549,49 @@ async def export_case(case_id: int, format: str = "md"):
         for c in comments:
             target = node_map.get(c["node_id"], {}).get("value", c["node_id"])
             lines.append(f"- `{target}`: {c['text']}")
-    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/markdown; charset=utf-8")
+    report_md = "\n".join(lines) + "\n"
+
+    if format == "zip":
+        vault_root = runner.vault_dir.resolve()
+        snap_root = Path("snapshots").resolve()
+        buf = io.BytesIO()
+        manifest_lines: list[str] = []
+        included: set[str] = set()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("report.md", report_md)
+            manifest_lines.append(f"{hashlib.sha256(report_md.encode('utf-8')).hexdigest()}  report.md")
+            for n in nodes:
+                candidates: list[str] = []
+                if n.get("vault_path"):
+                    candidates.append(str(n["vault_path"]))
+                if n.get("meta_json"):
+                    try:
+                        lp = json.loads(n["meta_json"]).get("local_path")
+                        if lp:
+                            candidates.append(str(lp))
+                    except (ValueError, TypeError):
+                        pass
+                for raw_p in candidates:
+                    fp = Path(raw_p).resolve()
+                    if not fp.is_file():
+                        continue
+                    if not (fp.is_relative_to(vault_root) or fp.is_relative_to(snap_root)):
+                        continue
+                    arc = f"evidence/{fp.name}"
+                    if arc in included:
+                        continue
+                    data = fp.read_bytes()
+                    zf.writestr(arc, data)
+                    manifest_lines.append(f"{hashlib.sha256(data).hexdigest()}  {arc}")
+                    included.add(arc)
+            zf.writestr("manifest.sha256", "\n".join(manifest_lines) + "\n")
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="case-{case_id}-report.zip"'},
+        )
+
+    return PlainTextResponse(report_md, media_type="text/markdown; charset=utf-8")
 
 
 @app.post("/api/clip")
