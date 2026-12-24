@@ -19,6 +19,6 @@ Rules for every task in `osint-whiteboard`:
    - Commit: `feat: ...` or `fix: ...` (one short line).
    - Merge back into `main`: `git checkout main && git merge --no-ff <branch> -m "merge: <branch>"`.
 5. **Repo rules**:
-   - Keep `README` without `.md` extension (do not create `README.md`).
+   - Keep `README.md` (matches `pyproject.toml` and GitHub rendering).
    - `.md` files are allowed in git (for `OSINT_PLAN.md` and `.agents/skills/`).
 6. **Ambiguity**: ask before guessing.
