@@ -1445,11 +1445,10 @@ function renderGroups() {
     const startGroupDrag = (e, handle) => {
       if (e.button !== 0 || mode !== "select" || spaceDown) return;
       e.stopPropagation();
-      if (!e.shiftKey) selected.clear();
-      members.forEach(n => selected.add(`node:${n.id}`));
-      updateSelectionUI();
+      e.preventDefault();
       const startX = e.clientX, startY = e.clientY;
       const startVx = vx, startVy = vy;
+      const frameOX = minX - PAD_X, frameOY = minY - PAD_TOP;
       const group = members.map(obj => ({
         kind: "node",
         obj,
@@ -1465,11 +1464,13 @@ function renderGroups() {
         const dx = (ev.clientX - startX - (vx - startVx)) / vz;
         const dy = (ev.clientY - startY - (vy - startVy)) / vz;
         if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+        frame.style.left = (frameOX + dx) + "px";
+        frame.style.top = (frameOY + dy) + "px";
         for (const g of group) {
           g.obj.x = g.ox + dx; g.obj.y = g.oy + dy; g.obj.pinned = 1;
           if (g.dom) { g.dom.style.left = g.obj.x + "px"; g.dom.style.top = g.obj.y + "px"; }
         }
-        if (!raf) raf = requestAnimationFrame(() => { renderEdges(); renderGroups(); raf = 0; });
+        if (!raf) raf = requestAnimationFrame(() => { renderEdges(); raf = 0; });
       };
       handle.onpointerup = () => {
         world.classList.remove("dragging");

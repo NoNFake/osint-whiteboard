@@ -10,5 +10,5 @@ description: Figma-style translucent background group frames rendered behind nod
 - **Behavior**:
   - Frame bounds auto-fit visible member nodes with uniform padding (`18px`) and resize live during node drag.
   - `.group-header` sits cleanly above the frame (`top: -26px; left: 0;`) and per-card `.cluster-pill` badges were removed from `node-card` so nothing overlaps or blocks pointer events on the header.
-  - Both `.group-frame` background and `.group-header` share `startGroupDrag()` (`pointer-events: auto; cursor: grab;`) to select and move the entire group together; cards in `#nodesLayer` (`z-index: 1`) stay individually draggable.
-- **Gotchas**: Color tint uses native CSS `color-mix(in srgb, ...)`.
+  - Both `.group-frame` background and `.group-header` share `startGroupDrag()` (`pointer-events: auto; cursor: grab;`) to drag all member nodes **without** selecting them.
+- **Gotchas**: Never call `renderGroups()` inside `startGroupDrag`'s `onpointermove` — clearing `#groupsLayer.innerHTML` destroys the dragged handle and breaks pointer capture. Update `frame.style.left`/`top` directly instead. Color tint uses native CSS `color-mix(in srgb, ...)`.
