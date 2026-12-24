@@ -40,7 +40,36 @@
     #drawingsLayer { position:absolute; left:0; top:0; overflow:visible; width:1px; height:1px; pointer-events:none; }
     #drawingsLayer.eraser { pointer-events:stroke; }
     #drawingsLayer.eraser path { cursor:pointer; }
-    #nodesLayer { position:absolute; left:0; top:0; }
+    #nodesLayer { position:absolute; left:0; top:0; z-index:1; }
+    #groupsLayer { position:absolute; left:0; top:0; z-index:0; pointer-events:none; }
+    .group-frame {
+      position:absolute;
+      border-radius:10px;
+      border:1px solid var(--line2);
+      background:rgba(24,24,27,.45);
+      pointer-events:none;
+    }
+    .group-header {
+      position:absolute;
+      top:8px;
+      left:10px;
+      display:inline-flex;
+      align-items:center;
+      gap:6px;
+      padding:2px 8px;
+      border-radius:4px;
+      font-size:11px;
+      font-weight:500;
+      color:var(--text);
+      background:var(--panel);
+      border:1px solid var(--line);
+      pointer-events:auto;
+      cursor:grab;
+      user-select:none;
+      white-space:nowrap;
+    }
+    .group-header:active { cursor:grabbing; }
+    .group-header .dot { width:7px; height:7px; border-radius:50%; flex:none; }
 
     /* Marquee selection box (matches osint-whiteboard-v1) */
     #marquee {
@@ -294,6 +323,7 @@
   <div id="viewport">
     <canvas id="edgesCanvas"></canvas>
     <div id="world">
+      <div id="groupsLayer"></div>
       <div id="nodesLayer"></div>
       <svg id="drawingsLayer"></svg>
     </div>
@@ -1214,7 +1244,7 @@ function attachDrag(el, kind, item) {
         g.obj.x = g.ox + dx; g.obj.y = g.oy + dy; g.obj.pinned = 1;
         g.dom.style.left = g.obj.x + "px"; g.dom.style.top = g.obj.y + "px";
       }
-      if (!raf) raf = requestAnimationFrame(() => { renderEdges(); raf = 0; });
+      if (!raf) raf = requestAnimationFrame(() => { renderEdges(); renderGroups(); raf = 0; });
     };
     const panLoop = () => {
       const EDGE = 64, MAX = 16;
@@ -1380,11 +1410,91 @@ function renderNodesAndTools() {
   }
 }
 
+function renderGroups() {
+  const layer = $("groupsLayer");
+  if (!layer) return;
+  layer.innerHTML = "";
+  const PAD_X = 20, PAD_TOP = 40, PAD_BOT = 20;
+  for (const cl of state.clusters) {
+    const members = state.nodes.filter(n => n.cluster_id === cl.id && (!searchFilter || searchFilter.has(n.id)));
+    if (!members.length) continue;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of members) {
+      const b = getNodeBox(n.id);
+      if (!b) continue;
+      minX = Math.min(minX, b.x);
+      minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.w);
+      maxY = Math.max(maxY, b.y + b.h);
+    }
+    if (!isFinite(minX)) continue;
+    const col = cl.color || "#71717A";
+    const frame = document.createElement("div");
+    frame.className = "group-frame";
+    frame.dataset.clusterId = cl.id;
+    frame.style.left = (minX - PAD_X) + "px";
+    frame.style.top = (minY - PAD_TOP) + "px";
+    frame.style.width = (maxX - minX + PAD_X * 2) + "px";
+    frame.style.height = (maxY - minY + PAD_TOP + PAD_BOT) + "px";
+    frame.style.borderColor = `color-mix(in srgb, ${col} 42%, var(--line))`;
+    frame.style.background = `color-mix(in srgb, ${col} 8%, rgba(20,20,22,0.52))`;
+
+    const hdr = document.createElement("div");
+    hdr.className = "group-header";
+    hdr.innerHTML = `<span class="dot" style="background:${esc(col)}"></span><span>${esc(cl.name)}</span><span class="muted">${members.length}</span>`;
+    hdr.onpointerdown = (e) => {
+      if (e.button !== 0 || mode !== "select" || spaceDown) return;
+      e.stopPropagation();
+      if (!e.shiftKey) selected.clear();
+      members.forEach(n => selected.add(`node:${n.id}`));
+      updateSelectionUI();
+      const startX = e.clientX, startY = e.clientY;
+      const startVx = vx, startVy = vy;
+      const group = members.map(obj => ({
+        kind: "node",
+        obj,
+        dom: nodesLayer.querySelector(`[data-node-id="${obj.id}"]`),
+        ox: obj.x || 0,
+        oy: obj.y || 0,
+        opinned: !!obj.pinned,
+      }));
+      let moved = false, raf = 0;
+      world.classList.add("dragging");
+      hdr.setPointerCapture(e.pointerId);
+      hdr.onpointermove = (ev) => {
+        const dx = (ev.clientX - startX - (vx - startVx)) / vz;
+        const dy = (ev.clientY - startY - (vy - startVy)) / vz;
+        if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+        for (const g of group) {
+          g.obj.x = g.ox + dx; g.obj.y = g.oy + dy; g.obj.pinned = 1;
+          if (g.dom) { g.dom.style.left = g.obj.x + "px"; g.dom.style.top = g.obj.y + "px"; }
+        }
+        if (!raf) raf = requestAnimationFrame(() => { renderEdges(); renderGroups(); raf = 0; });
+      };
+      hdr.onpointerup = () => {
+        world.classList.remove("dragging");
+        hdr.onpointermove = null; hdr.onpointerup = null;
+        if (moved) {
+          undoStack.push({
+            type: "move",
+            caseId,
+            items: group.map(g => ({ kind: "node", id: g.obj.id, x: g.ox, y: g.oy, pinned: g.opinned })),
+          });
+          api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: group.map(g => ({ id: g.obj.id, kind: "node", x: g.obj.x, y: g.obj.y, pinned: true })) }) });
+        }
+      };
+    };
+    frame.appendChild(hdr);
+    layer.appendChild(frame);
+  }
+}
+
 function renderAll() {
   markPerf("renderAll");
   const _tn = performance.now();
   renderNodesAndTools();
   rebuildSizeCache();
+  renderGroups();
   perfStats.rn = performance.now() - _tn;
   renderEdges();
   renderDrawings();
