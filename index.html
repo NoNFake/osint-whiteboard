@@ -72,6 +72,8 @@
     }
     .group-header:active { cursor:grabbing; }
     .group-header .dot { width:7px; height:7px; border-radius:50%; flex:none; }
+    .group-header input[type="color"]::-webkit-color-swatch-wrapper { padding:0; }
+    .group-header input[type="color"]::-webkit-color-swatch { border:none; border-radius:50%; }
 
     /* Marquee selection box (matches osint-whiteboard-v1) */
     #marquee {
@@ -1410,32 +1412,6 @@ function renderNodesAndTools() {
   }
 }
 
-function openEditClusterModal(cl) {
-  openModal(`
-    <strong>Edit group</strong>
-    <div style="margin:10px 0;display:flex;flex-direction:column;gap:8px">
-      <input id="editClName" value="${esc(cl.name)}" placeholder="Group name" style="width:100%" />
-      <label class="row" style="gap:8px;margin:0"><span class="muted">Color</span><input id="editClColor" type="color" value="${esc(cl.color || "#71717A")}" style="width:44px;height:28px;padding:0;border:none;background:none;cursor:pointer" /></label>
-    </div>
-    <div class="row" style="justify-content:flex-end;gap:6px;margin:0">
-      <button onclick="document.getElementById('modal').style.display='none'">Cancel</button>
-      <button id="saveClBtn" class="primary">Save</button>
-    </div>`);
-  const save = async () => {
-    const name = $("editClName").value.trim() || cl.name;
-    const color = $("editClColor").value;
-    const updated = await api(`/api/clusters/${cl.id}`, { method: "PATCH", body: JSON.stringify({ name, color }) });
-    Object.assign(cl, updated);
-    $("modal").style.display = "none";
-    renderGroups();
-    renderSideLists();
-  };
-  $("saveClBtn").onclick = save;
-  $("editClName").onkeydown = (ev) => { if (ev.key === "Enter") save(); };
-  $("editClName").focus();
-  $("editClName").select();
-}
-
 function renderGroups() {
   const layer = $("groupsLayer");
   if (!layer) return;
@@ -1467,7 +1443,57 @@ function renderGroups() {
 
     const hdr = document.createElement("div");
     hdr.className = "group-header";
-    hdr.innerHTML = `<span class="dot" style="background:${esc(col)}"></span><span>${esc(cl.name)}</span><span class="muted">${members.length}</span>`;
+    const colorIn = document.createElement("input");
+    colorIn.type = "color";
+    colorIn.value = col;
+    colorIn.title = "Change group color";
+    colorIn.style.cssText = "width:10px;height:10px;padding:0;border:none;border-radius:50%;background:none;cursor:pointer;flex:none;-webkit-appearance:none;appearance:none";
+    colorIn.onpointerdown = (ev) => ev.stopPropagation();
+    colorIn.oninput = () => {
+      const c = colorIn.value;
+      frame.style.borderColor = `color-mix(in srgb, ${c} 42%, var(--line))`;
+      frame.style.background = `color-mix(in srgb, ${c} 8%, rgba(20,20,22,0.52))`;
+    };
+    colorIn.onchange = async () => {
+      const updated = await api(`/api/clusters/${cl.id}`, { method: "PATCH", body: JSON.stringify({ color: colorIn.value }) });
+      Object.assign(cl, updated);
+      renderSideLists();
+    };
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = cl.name;
+    nameSpan.title = "Double-click to rename";
+    const cntSpan = document.createElement("span");
+    cntSpan.className = "muted";
+    cntSpan.textContent = String(members.length);
+    const startRename = () => {
+      const inp = document.createElement("input");
+      inp.value = cl.name;
+      inp.style.cssText = "width:96px;padding:0 3px;font-size:11px;line-height:1.2;background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:3px";
+      inp.onpointerdown = (ev) => ev.stopPropagation();
+      let done = false;
+      const finish = async (save) => {
+        if (done) return;
+        done = true;
+        const next = inp.value.trim();
+        if (save && next && next !== cl.name) {
+          const updated = await api(`/api/clusters/${cl.id}`, { method: "PATCH", body: JSON.stringify({ name: next }) });
+          Object.assign(cl, updated);
+          renderSideLists();
+        }
+        renderGroups();
+      };
+      inp.onkeydown = (ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") finish(true);
+        else if (ev.key === "Escape") finish(false);
+      };
+      inp.onblur = () => finish(true);
+      nameSpan.replaceWith(inp);
+      inp.focus();
+      inp.select();
+    };
+    nameSpan.ondblclick = (ev) => { ev.stopPropagation(); startRename(); };
+    hdr.append(colorIn, nameSpan, cntSpan);
     const startGroupDrag = (e, handle) => {
       if (e.button !== 0 || mode !== "select" || spaceDown) return;
       e.stopPropagation();
@@ -1514,8 +1540,7 @@ function renderGroups() {
     };
     frame.onpointerdown = (e) => startGroupDrag(e, frame);
     hdr.onpointerdown = (e) => startGroupDrag(e, hdr);
-    hdr.ondblclick = (e) => { e.stopPropagation(); openEditClusterModal(cl); };
-    frame.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openEditClusterModal(cl); };
+    hdr.ondblclick = (e) => { e.stopPropagation(); startRename(); };
     frame.appendChild(hdr);
     layer.appendChild(frame);
   }
