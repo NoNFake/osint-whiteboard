@@ -51,8 +51,8 @@
     }
     .group-header {
       position:absolute;
-      top:8px;
-      left:10px;
+      top:-26px;
+      left:0;
       display:inline-flex;
       align-items:center;
       gap:6px;
@@ -1324,12 +1324,10 @@ function renderNodesAndTools() {
       }
       const ph = meta.phash ? `<div class="muted mono" style="font-size:9px">phash: ${esc(meta.phash)}</div>` : "";
       el.innerHTML =
-        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${esc(cl.color)}"></span>${esc(cl.name)}</div>` : "") +
         `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:3px;align-items:center">${isRes ? `<span class="sens-badge">restricted</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf)}</span></span></div>` +
         imgPreview + ph;
     } else {
       el.innerHTML =
-        (cl ? `<div class="cluster-pill"><span class="dot" style="background:${esc(cl.color)}"></span>${esc(cl.name)}</div>` : "") +
         `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:3px;align-items:center">${isRes ? `<span class="sens-badge">restricted</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf)}</span></span></div>` +
         `<div class="node-val" title="${esc(n.label || n.value)}">${esc(n.label || n.value)}</div>`;
     }
@@ -1414,7 +1412,7 @@ function renderGroups() {
   const layer = $("groupsLayer");
   if (!layer) return;
   layer.innerHTML = "";
-  const PAD_X = 20, PAD_TOP = 40, PAD_BOT = 20;
+  const PAD_X = 18, PAD_TOP = 18, PAD_BOT = 18;
   for (const cl of state.clusters) {
     const members = state.nodes.filter(n => n.cluster_id === cl.id && (!searchFilter || searchFilter.has(n.id)));
     if (!members.length) continue;
