@@ -38,10 +38,10 @@
 - **Скилл:** `.agents/skills/proxy-rotation-and-contract/SKILL.md`
 - **Гипотеза:** ротация `PROXY_POOL` в `core/username_scan.py` (вместо `pool[0]`) и единые значения `SAME_AVATAR` / `high|medium|low` в `core/db.py` уберут баны одного прокси и рассинхрон фильтров.
 - **Шаги:**
-  - [ ] `core/username_scan.py`: заменить `_proxy_kw()` (`pool[0]`) на циклическую ротацию по `PROXY_POOL` (как в `core/runner.py:35-36`).
-  - [ ] `core/db.py`: заменить `same_avatar` → `SAME_AVATAR` и `SAME_AVATAR_CONFIDENCE = 0.85` → `"high"` (плюс миграция существующих строк при `connect()`).
-  - [ ] `core/db.py`: добавить `CONTRADICTS` в `EDGE_TYPES` (для фиксации противоречий между источниками).
-  - [ ] `core/db.py` + `api.py`: удалить неиспользуемые обещания про `max_depth` **или** честно пометить в UI, что `scope_note` — справочное поле.
+  - [x] `core/username_scan.py`: заменить `_proxy_kw()` (`pool[0]`) на циклическую ротацию по `PROXY_POOL` (как в `core/runner.py:35-36`).
+  - [x] `core/db.py`: заменить `same_avatar` → `SAME_AVATAR` и `SAME_AVATAR_CONFIDENCE = 0.85` → `"high"` (плюс миграция существующих строк при `connect()`).
+  - [x] `core/db.py`: добавить `CONTRADICTS` в `EDGE_TYPES` (для фиксации противоречий между источниками).
+  - [x] `core/db.py` + `api.py`: удалить неиспользуемые обещания про `max_depth` **или** честно пометить в UI, что `scope_note` — справочное поле.
 - **Проверка:**
   - `uv run python -m core.db` → `db ok`.
   - Self-check `_proxy_kw()` возвращает разные прокси на 2 последовательных вызова при 2+ записях в `PROXY_POOL`.

@@ -20,12 +20,13 @@ EDGE_TYPES = {
     "MENTIONED_IN",
     "MEMBER_OF",
     "SAME_AS",
-    "same_avatar",
+    "SAME_AVATAR",
+    "CONTRADICTS",
 }
 
 # Avatar perceptual-hash auto-linking config
 MAX_PHASH_DISTANCE = 6
-SAME_AVATAR_CONFIDENCE = 0.85
+SAME_AVATAR_CONFIDENCE = "high"
 DEFAULT_AVATAR_PHASHES: set[str] = set()
 MIN_IMAGE_STDDEV = 8.0
 
@@ -169,6 +170,9 @@ class Database:
             await self.conn.execute("ALTER TABLE cases ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
         except aiosqlite.OperationalError:
             pass
+        # Normalize legacy lowercase edge type and float confidence
+        await self.conn.execute("UPDATE OR IGNORE edges SET edge_type = 'SAME_AVATAR' WHERE edge_type = 'same_avatar'")
+        await self.conn.execute("UPDATE edges SET confidence = 'high' WHERE edge_type = 'SAME_AVATAR' AND confidence = '0.85'")
         await self.conn.commit()
 
     async def close(self) -> None:
@@ -299,8 +303,8 @@ class Database:
                     case_id,
                     s_id,
                     t_id,
-                    "same_avatar",
-                    confidence=str(SAME_AVATAR_CONFIDENCE),
+                    "SAME_AVATAR",
+                    confidence=SAME_AVATAR_CONFIDENCE,
                     origin_source="local_phash",
                     created_by_job_id=created_by_job_id,
                 )

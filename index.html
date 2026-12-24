@@ -443,7 +443,7 @@
   <div id="modal"><div class="box" id="modalBox"></div></div>
 
 <script>
-const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS","same_avatar"];
+const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS","SAME_AVATAR","CONTRADICTS"];
 const ENTITY_TYPES = ["username","email","phone","profile_url","url","domain","ip","tg_id","vk_id","display_name","person","image","btc","eth","trc20","ton","restricted","note"];
 const activeEdges = new Set(EDGE_TYPES);
 let caseId = null, tools = [], jobs = [];
@@ -1121,7 +1121,7 @@ function renderEdges() {
     const s = getNodeBox(e.source_id), t = getNodeBox(e.target_id);
     if (!s || !t || !inView(s, t)) continue;
     const seg = edgeEndpoints(s, t);
-    (selected.has(`node:${e.source_id}`) || selected.has(`node:${e.target_id}`) || e.edge_type === "same_avatar" ? hiSolid : solid).push(seg);
+    (selected.has(`node:${e.source_id}`) || selected.has(`node:${e.target_id}`) || e.edge_type === "SAME_AVATAR" ? hiSolid : solid).push(seg);
   }
 
   const drawArrows = vz >= 0.4;
@@ -1717,7 +1717,7 @@ function openNodeCtx(node, x, y) {
     $("imgSimilarBtn").onclick = async () => {
       hideMenus();
       const res = await api(`/api/nodes/${node.id}/image/similar`, { method: "POST" });
-      status(`same_avatar matches: ${res.matches.length}`);
+      status(`SAME_AVATAR matches: ${res.matches.length}`);
       await loadCase();
     };
     $("imgReverseBtn").onclick = async () => {

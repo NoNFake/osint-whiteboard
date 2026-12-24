@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import json
 import os
 import time
@@ -69,9 +70,16 @@ def map_category(raw: str) -> str:
     return "long_tail"
 
 
+_proxy_cache: tuple[str, itertools.cycle[str] | None] = ("", None)
+
+
 def _proxy_kw() -> dict[str, Any]:
-    pool = [p.strip() for p in os.getenv("PROXY_POOL", "").split(",") if p.strip()]
-    proxy = pool[0] if pool else os.getenv("OSINT_PROXY", "").strip()
+    global _proxy_cache
+    raw_pool = os.getenv("PROXY_POOL", "")
+    if raw_pool != _proxy_cache[0]:
+        pool = [p.strip() for p in raw_pool.split(",") if p.strip()]
+        _proxy_cache = (raw_pool, itertools.cycle(pool) if pool else None)
+    proxy = next(_proxy_cache[1]) if _proxy_cache[1] else os.getenv("OSINT_PROXY", "").strip()
     return {"proxy": proxy} if proxy else {}
 
 
