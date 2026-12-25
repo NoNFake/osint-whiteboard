@@ -98,7 +98,7 @@
     .node-card.restricted { border-color:rgba(248,113,113,.75); border-style:dashed; }
     .sens-badge { font-size:8px; color:var(--err); border:1px solid rgba(248,113,113,.5); border-radius:3px; padding:0 3px; text-transform:uppercase; }
     #inspectorPanel {
-      position:fixed; top:48px; right:64px; width:264px; max-height:calc(100vh - 190px); z-index:24;
+      position:fixed; top:48px; right:88px; width:264px; max-height:calc(100vh - 190px); z-index:24;
       background:var(--panel); border:1px solid var(--line); border-radius:8px;
       padding:10px; overflow:auto; display:none;
     }
@@ -266,90 +266,103 @@
     #perfHud canvas { display:block; width:100%; height:44px; background:#111114; border:1px solid #27272a; border-radius:3px; margin:5px 0; }
     pre { white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0b0d; border:1px solid var(--line); padding:8px; font-size:11px; }
 
-    /* ===== Quiet tool theme (feat/ui-refined-matrix) =====
-       One loud element: the Matrix scan widget. Everything else is plain, sentence case,
-       status by text colour only (no pills, dots, stripes, glass). */
+    /* ===== Quiet tool theme (feat/gemini-design-polish) =====
+       3-size type scale, sentence case, WCAG AA muted text, no nested card cages,
+       no decorative pills/dots/stripes. Matrix scan stays the single loud element. */
     :root {
       --bg:#141414; --dot:rgba(255,255,255,.08); --panel:#1b1b1b; --card:#1e1e1e;
-      --line:#2c2c2c; --line2:#3a3a3a; --text:#e6e6e6; --muted:#8f8f8f;
-      --accent:#e6e6e6; --ok:#e6e6e6; --warn:#d9a43a; --err:#e5484d;
+      --line:#2b2b2b; --line2:#3a3a3a; --text:#ececec; --muted:#9a9a9a;
+      --accent:#ececec; --ok:#ececec; --warn:#d9a43a; --err:#e5484d;
       --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
       --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+      --t-sm:11px; --t-md:12.5px; --t-lg:14px;
+      --ease:cubic-bezier(0.22, 1, 0.36, 1);
     }
-    html,body,input,select,textarea,button { font-family:var(--sans); font-size:12px; }
-    input,select,textarea { background:#141414; border-color:var(--line); border-radius:5px; padding:6px 8px; font-size:12px; }
-    input:focus,select:focus,textarea:focus { border-color:#5a5a5a; }
-    button { background:transparent; border:1px solid transparent; border-radius:5px; color:#cfcfcf; font-size:12px; padding:5px 9px; text-transform:none; letter-spacing:0; }
+    html,body,input,select,textarea,button { font-family:var(--sans); font-size:var(--t-md); font-variant-numeric:tabular-nums; }
+    input,select,textarea { background:#141414; border-color:var(--line); border-radius:5px; padding:6px 8px; font-size:var(--t-md); transition:border-color 160ms var(--ease); }
+    input:focus,select:focus,textarea:focus { border-color:#666; }
+    button { background:transparent; border:1px solid transparent; border-radius:5px; color:#d4d4d4; font-size:var(--t-md); padding:5px 9px; text-transform:none; letter-spacing:0; transition:background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease); }
     button:hover { background:#262626; border-color:transparent; color:#fff; }
-    button:focus-visible { outline:2px solid #8f8f8f; outline-offset:1px; }
-    button.primary { background:#e6e6e6; color:#141414; border-color:#e6e6e6; font-weight:600; }
+    button:focus-visible { outline:2px solid #9a9a9a; outline-offset:1px; }
+    button.primary { background:#ececec; color:#141414; border-color:#ececec; font-weight:600; }
     button.primary:hover { background:#fff; color:#000; }
     button.active { background:#2e2e2e; color:#fff; border-color:transparent; font-weight:500; }
-    h4 { font-size:11px; font-weight:600; color:var(--muted); text-transform:none; letter-spacing:0; margin:18px 0 6px; }
-    .muted { color:var(--muted); }
+    h4 { font-size:var(--t-sm); font-weight:600; color:var(--muted); text-transform:none; letter-spacing:0; margin:18px 0 6px; }
+    .muted { color:var(--muted); font-size:var(--t-sm); }
 
     #leftPanel,#rightRail,#dock,#pencilPalette,#inspectorPanel,#leftToggle,#minimap {
       background:var(--panel); border-color:var(--line); box-shadow:0 4px 14px rgba(0,0,0,.35);
     }
     #leftPanel,#inspectorPanel,#minimap { border-radius:8px; }
+    #leftPanel strong:first-child { font-size:var(--t-lg); font-weight:600; letter-spacing:-0.02em; }
     #rightRail,#dock,#pencilPalette { border-radius:8px; padding:4px; gap:2px; }
-    #rightRail button { width:auto; min-width:56px; height:28px; padding:0 8px; text-align:left; }
-    #statusBar { background:var(--panel); border:1px solid var(--line); border-radius:5px; box-shadow:none; color:var(--muted); font-size:11px; padding:4px 8px; }
+    #rightRail button { width:auto; min-width:56px; height:28px; padding:0 8px; text-align:left; font-size:var(--t-sm); }
+    #statusBar { background:var(--panel); border:1px solid var(--line); border-radius:5px; box-shadow:none; color:var(--muted); font-size:var(--t-sm); padding:4px 8px; }
 
-    .case-item { border:0; border-radius:5px; padding:5px 6px; }
+    .case-item { border:0; border-radius:5px; padding:5px 6px; font-size:var(--t-md); }
     .case-item:hover { background:#232323; }
-    .case-item.active { background:#2a2a2a; color:#fff; border:0; box-shadow:none; }
-    .case-item .case-acts { opacity:0; gap:0; }
+    .case-item.active { background:#2a2a2a; color:#fff; border:0; box-shadow:none; font-weight:500; }
+    .case-item .case-acts { opacity:0; gap:0; transition:opacity 160ms var(--ease); }
     .case-item:hover .case-acts { opacity:1; }
-    .case-item.active .case-acts { opacity:.6; }
-    .case-item .mini-btn { padding:1px 5px; font-size:12px; color:var(--muted); background:none; border:0; }
+    .case-item.active .case-acts { opacity:.65; }
+    .case-item .mini-btn { padding:1px 5px; font-size:var(--t-md); color:var(--muted); background:none; border:0; }
     .case-item .mini-btn:hover { color:#fff; background:#333; }
-    .case-item .mini-btn.pinned { color:#e6e6e6; }
-    .job-card { background:none; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:6px 2px; margin:0; }
+    .case-item .mini-btn.pinned { color:#ececec; }
+    .job-card { background:none; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:7px 2px; margin:0; transition:background-color 160ms var(--ease); }
     .job-card:hover { background:#202020; }
+    .job-name { font-size:var(--t-md); font-weight:500; }
     .job-dot,.layer-dot.job { display:none; }
-    .job-target { font-family:var(--mono); font-size:11px; }
-    .layers-tree { background:none; border-color:var(--line); }
+    .job-target { font-family:var(--mono); font-size:var(--t-sm); }
+    .layers-tree { background:none; border:0; border-top:1px solid var(--line); border-radius:0; padding:4px 0; }
+    .layer-row { font-size:var(--t-md); height:24px; }
     .layer-row.selected { background:#2e2e2e; }
-    .layer-type { text-transform:none; }
-    .search-hit { background:none; border-color:transparent; }
-    .search-hit:hover { background:#232323; border-color:transparent; }
+    .layer-chev { font-size:var(--t-sm); }
+    .layer-type { text-transform:none; font-size:var(--t-sm); letter-spacing:0; }
+    .search-hit { background:none; border:0; border-radius:4px; font-size:var(--t-md); padding:5px 6px; }
+    .search-hit:hover { background:#232323; }
 
     /* Status = text colour only */
-    .badge,.conf-badge,.sens-badge { display:inline-block; border:0; padding:0; background:none; font-size:11px; letter-spacing:0; color:var(--muted); text-transform:lowercase; }
+    .badge,.conf-badge,.sens-badge { display:inline-block; border:0; padding:0; background:none; font-size:var(--t-sm); letter-spacing:0; color:var(--muted); text-transform:lowercase; }
     .badge::first-letter,.sens-badge::first-letter { text-transform:uppercase; }
-    .badge.ok,.conf-badge.high { color:#e6e6e6; }
+    .badge.ok,.conf-badge.high { color:#ececec; }
     .conf-badge.medium { display:none; }
     .badge.warn,.conf-badge.low { color:var(--warn); }
     .badge.err,.sens-badge { color:var(--err); }
 
-    .node-card,.tool-card { background:var(--card); border:1px solid var(--line); border-radius:6px; box-shadow:none; }
+    .node-card,.tool-card { background:var(--card); border:1px solid var(--line); border-radius:6px; box-shadow:none; transition:border-color 160ms var(--ease); }
     .node-card:hover,.tool-card:hover { border-color:#444; }
     .node-card.conf-high,.node-card.conf-low { background:var(--card); border-color:var(--line); }
     .node-card.restricted { border-color:rgba(229,72,77,.55); border-style:solid; }
     .node-card.note { background:#1a1a1a; border-style:dashed; }
-    .node-card.selected,.tool-card.selected { border-color:#e6e6e6 !important; outline:none; }
-    .node-type { font-size:11px; letter-spacing:0; text-transform:none; color:var(--muted); }
-    .node-val { font-family:var(--mono); font-size:12.5px; color:#f2f2f2; }
-    .cluster-pill { background:var(--panel); border-color:var(--line); border-radius:4px; font-size:11px; }
-    .tool-head strong { font-size:12px; font-weight:600; }
-    .tabs button { font-size:11px; padding:2px 6px; color:var(--muted); }
-    .tabs button.active { color:#fff; }
+    .node-card.selected,.tool-card.selected { border-color:#ececec !important; outline:none; }
+    .node-type { font-size:var(--t-sm); letter-spacing:0; text-transform:none; color:var(--muted); }
+    .node-val { font-family:var(--mono); font-size:var(--t-md); color:#f2f2f2; margin-top:2px; }
+    .cluster-pill { background:#262626; border:0; border-radius:4px; font-size:var(--t-sm); color:#d8d8d8; }
+    .tool-head strong { font-size:var(--t-md); font-weight:600; }
     .tabs { justify-content:flex-start; }
-    .tabs button { flex:0 0 auto; }
-    .tabs button[data-fold] { margin-left:auto; color:#cfcfcf; font-size:12px; }
-    .job-acts button { font-size:11px; padding:1px 6px; color:var(--muted); }
+    .tabs button { flex:0 0 auto; font-size:var(--t-sm); padding:2px 6px; color:var(--muted); }
+    .tabs button.active { color:#fff; }
+    .tabs button[data-fold] { margin-left:auto; color:#d4d4d4; font-size:var(--t-md); }
+    .job-acts button { font-size:var(--t-sm); padding:1px 6px; color:var(--muted); }
     .job-acts button:hover { color:#fff; background:#2c2c2c; }
     .job-acts button[data-jdel]:hover,.case-item .mini-btn[data-cdel]:hover { color:var(--err); }
-    .chip { font-family:var(--mono); font-size:10.5px; background:#191919; border-color:var(--line); }
-    .raw-box,pre { font-family:var(--mono); background:#161616; border-color:var(--line); color:#b5b5b5; }
+    .chip { font-family:var(--mono); font-size:var(--t-sm); background:rgba(255,255,255,.045); border:0; border-radius:3px; padding:2px 6px; color:#d8d8d8; }
+    .raw-box,pre { font-family:var(--mono); font-size:var(--t-sm); background:#161616; border-color:var(--line); color:#bdbdbd; }
+
+    /* Inspector & profile summaries: unified 3-size scale, sentence case */
+    #inspectorPanel .ins-kv { font-size:var(--t-sm); margin-bottom:5px; }
+    #inspectorPanel strong { font-size:var(--t-lg); font-weight:600; text-transform:none; letter-spacing:-0.01em; }
+    .ig-title,.li-name { font-size:var(--t-md); font-weight:600; }
+    .ig-summary,.ig-note,.li-summary,.li-headline,.li-meta,.li-err,.li-detail { font-size:var(--t-sm); line-height:1.45; }
+    .li-label { font-size:var(--t-sm); text-transform:none; letter-spacing:0; color:var(--muted); }
+    .item { background:transparent; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:6px 2px; margin-bottom:0; font-size:var(--t-sm); }
 
     .ctx,#modal .box { background:#1f1f1f; border-color:var(--line2); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.5); }
-    .ctx .act { font-size:12px; color:#d8d8d8; }
+    .ctx .act { font-size:var(--t-md); color:#d8d8d8; }
     .ctx .act:hover { background:#2c2c2c; color:#fff; }
-    #marquee { background:rgba(230,230,230,.06); border:1px solid rgba(230,230,230,.5); border-radius:2px; }
-    ::selection { background:#e6e6e6; color:#000; }
-    @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+    #marquee { background:rgba(236,236,236,.06); border:1px solid rgba(236,236,236,.5); border-radius:2px; }
+    ::selection { background:#ececec; color:#000; }
+    @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; } }
   </style>
 </head>
 <body>
@@ -762,10 +775,10 @@ function renderInspector() {
     : "";
   panel.innerHTML =
     `<div class="row" style="justify-content:space-between;margin-bottom:6px">
-      <strong style="font-size:11px;text-transform:uppercase">${esc(n.type)}</strong>
-      <button id="insClose" style="padding:0 5px;font-size:10px">×</button>
+      <strong>${esc(n.type)}</strong>
+      <button id="insClose" style="padding:0 5px">×</button>
     </div>
-    <div class="mono" style="font-size:11px;word-break:break-all;margin-bottom:8px;color:#fafafa">${esc(n.label || n.value)}</div>
+    <div class="mono" style="font-size:var(--t-md);word-break:break-all;margin-bottom:8px;color:#fafafa">${esc(n.label || n.value)}</div>
     <div class="row">
       <select id="insConf" style="flex:1">
         <option value="high"${n.confidence === "high" ? " selected" : ""}>high</option>
@@ -778,7 +791,7 @@ function renderInspector() {
     <div class="ins-kv"><span class="ins-k">source</span><span class="ins-v">${esc(n.origin_source || "-")}</span></div>
     <div class="ins-kv"><span class="ins-k">valid</span><span class="ins-v">${esc((n.valid_from || "").slice(0, 10) || "-")} → ${esc((n.valid_to || "").slice(0, 10) || "now")}</span></div>
     ${evUrl ? `<div class="ins-kv"><span class="ins-k">evidence</span><a class="ins-v" href="${esc(evUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">open link</a></div>` : ""}
-    ${sha ? `<div class="row" style="margin-top:4px"><span class="mono muted" style="font-size:9px;flex:1;overflow:hidden;text-overflow:ellipsis">${esc(sha.slice(0, 16))}…</span><button id="insCopySha" style="padding:1px 5px;font-size:9px">Copy</button><button id="insVault" style="padding:1px 5px;font-size:9px">Vault</button></div>` : ""}
+    ${sha ? `<div class="row" style="margin-top:4px"><span class="mono muted" style="font-size:var(--t-sm);flex:1;overflow:hidden;text-overflow:ellipsis">${esc(sha.slice(0, 16))}…</span><button id="insCopySha" style="padding:1px 6px;font-size:var(--t-sm)">Copy</button><button id="insVault" style="padding:1px 6px;font-size:var(--t-sm)">Vault</button></div>` : ""}
     <h4>Edges (${relEdges.length})</h4>
     <div style="max-height:90px;overflow:auto">${relEdges.slice(0, 12).map(e => {
       const otherId = e.source_id === n.id ? e.target_id : e.source_id;
@@ -1663,7 +1676,7 @@ function renderNodesAndTools() {
         `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:3px;align-items:center">${isRes ? `<span class="sens-badge">restricted</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf)}</span></span></div>` +
         imgPreview + ph;
     } else {
-      const simTag = findSimilarNodes(n).length ? `<span class="muted" style="font-size:10px;color:var(--warn)" title="Similar nick on board">match</span>` : "";
+      const simTag = findSimilarNodes(n).length ? `<span style="font-size:var(--t-sm);color:var(--warn)" title="Similar nick on board">match</span>` : "";
       el.innerHTML =
         `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:5px;align-items:center">${simTag}${isRes ? `<span class="sens-badge">restricted</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf)}</span></span></div>` +
         `<div class="node-val" title="${esc(n.label || n.value)}">${esc(n.label || n.value)}</div>`;
