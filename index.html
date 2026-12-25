@@ -2174,7 +2174,8 @@ function openNodeCtx(node, x, y) {
       await loadCase();
     };
   } else {
-    const uNodes = targetNodes.filter(n => n.type === "username");
+    const isHandleLike = (n) => n.type === "username" || (n.type === "display_name" && /^@?[a-zA-Z0-9_.\-]{2,64}$/.test(String(n.value || "").trim()));
+    const uNodes = targetNodes.filter(isHandleLike);
     const matrixBtn = uNodes.length
       ? `<button class="act" id="runMatrixScanBtn" style="color:#fafafa;font-weight:600">Matrix scan (curl_cffi)${uNodes.length > 1 ? ` (${uNodes.length})` : ""}</button><div class="sep"></div>`
       : "";
@@ -2258,7 +2259,7 @@ function openNodeCtx(node, x, y) {
     $("liQuick").style.display = "none";
   }
   $("nameQuick").style.display = (node.type === "display_name" || node.type === "person" || node.type === "company") ? "block" : "none";
-  $("usernameQuick").style.display = (!isBulk && node.type === "username") ? "block" : "none";
+  $("usernameQuick").style.display = (!isBulk && (node.type === "username" || (node.type === "display_name" && /^@?[a-zA-Z0-9_.\-]{2,64}$/.test(String(node.value || "").trim())))) ? "block" : "none";
   $("actRemoveCluster").style.display = targetNodes.some(n => n.cluster_id) ? "block" : "none";
   $("subAddCluster").innerHTML = state.clusters.length
     ? state.clusters.map(c => {
