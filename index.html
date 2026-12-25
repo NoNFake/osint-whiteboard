@@ -454,12 +454,6 @@
         <button class="act" data-sub="subLiPassive">LinkedIn passive ▸</button>
         <div class="sub" id="subLiPassive"></div>
       </div>
-      <div id="igQuick" style="display:none">
-        <div class="sep"></div>
-        <button class="act" id="actIgImport">Import followers / following</button>
-        <button class="act" data-sub="subIgPassive">Instagram links ▸</button>
-        <div class="sub" id="subIgPassive"></div>
-      </div>
     </div>
     <div id="nameQuick" style="display:none">
       <div class="sep"></div>
@@ -2299,79 +2293,6 @@ function openNodeCtx(node, x, y) {
     };
   } else {
     $("liQuick").style.display = "none";
-  }
-  const igMatch = (node.type === "profile_url" || node.type === "url")
-    ? String(node.value || "").match(/instagram\.com\/([a-zA-Z0-9_.]+)/i)
-    : null;
-  const igSkip = new Set(["p", "reel", "reels", "stories", "explore", "accounts", "direct"]);
-  if (igMatch && !igSkip.has(igMatch[1].toLowerCase())) {
-    const igUser = igMatch[1];
-    const qIg = encodeURIComponent(`site:instagram.com "${igUser}"`);
-    const igLinks = [
-      ["Open followers", `https://www.instagram.com/${encodeURIComponent(igUser)}/followers/`],
-      ["Open following", `https://www.instagram.com/${encodeURIComponent(igUser)}/following/`],
-      ["Google mentions", `https://www.google.com/search?q=${qIg}`],
-      ["Wayback", `https://web.archive.org/web/*/instagram.com/${encodeURIComponent(igUser)}*`],
-      ["archive.today", `https://archive.today/https://www.instagram.com/${encodeURIComponent(igUser)}/`],
-    ];
-    $("igQuick").style.display = "block";
-    $("subIgPassive").innerHTML = igLinks.map(([name, url]) =>
-      `<a class="act" style="display:block;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`
-    ).join("");
-    $("actIgImport").onclick = () => {
-      hideMenus();
-      openModal(`
-        <strong>Import Instagram list: ${esc(igUser)}</strong>
-        <div class="muted" style="margin:4px 0 6px">Copy text from followers/following in your browser and paste below (handles or URLs).</div>
-        <textarea id="igPaste" rows="7" style="width:100%" placeholder="@friend_one&#10;https://www.instagram.com/friend_two/&#10;friend_three"></textarea>
-        <div class="row" style="margin:6px 0">
-          <input id="igCluster" value="IG: ${esc(igUser)}" placeholder="Optional cluster name" style="flex:1" />
-          <button id="igParseBtn" class="primary">Parse</button>
-        </div>
-        <div id="igPreview" style="max-height:180px;overflow:auto;margin-bottom:6px"></div>
-        <div class="row" style="justify-content:flex-end;margin-bottom:0;gap:6px">
-          <button onclick="document.getElementById('modal').style.display='none'">Cancel</button>
-          <button id="igAddBtn" class="primary" style="display:none">Add to board</button>
-        </div>
-      `);
-      const noise = new Set(["follow", "following", "followers", "requested", "remove", "verified", "search", "close", "profile", "picture", "message", "photo", "подписаться", "подписки", "подписчики", "удалить", "фото", "профиля", igUser.toLowerCase()]);
-      let parsed = [];
-      $("igParseBtn").onclick = () => {
-        const txt = $("igPaste").value;
-        const seen = new Set();
-        parsed = [];
-        for (const m of txt.matchAll(/instagram\.com\/([a-zA-Z0-9_.]{2,30})/gi)) {
-          const h = m[1].replace(/\.$/, "");
-          if (!noise.has(h.toLowerCase()) && !igSkip.has(h.toLowerCase()) && !seen.has(h.toLowerCase())) { seen.add(h.toLowerCase()); parsed.push(h); }
-        }
-        for (const line of txt.split(/\r?\n/)) {
-          const s = line.trim().replace(/^@/, "");
-          if (/^[a-zA-Z0-9_.]{2,30}$/.test(s) && !noise.has(s.toLowerCase()) && !seen.has(s.toLowerCase())) {
-            seen.add(s.toLowerCase()); parsed.push(s);
-          }
-        }
-        $("igPreview").innerHTML = parsed.length
-          ? parsed.map(h => `<label style="display:block;margin-bottom:2px"><input type="checkbox" value="${esc(h)}" checked> ${esc(h)}</label>`).join("")
-          : '<span class="muted">no handles found</span>';
-        $("igAddBtn").style.display = parsed.length ? "inline-block" : "none";
-      };
-      $("igAddBtn").onclick = async () => {
-        const picked = [...$("igPreview").querySelectorAll("input:checked")].map(i => i.value);
-        const clName = $("igCluster").value.trim();
-        closeModal();
-        if (!picked.length) return;
-        const cl = clName ? await api(`/api/cases/${caseId}/clusters`, { method: "POST", body: JSON.stringify({ name: clName, color: "#a1a1aa" }) }) : null;
-        for (const h of picked) {
-          const u = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: h, confidence: "medium" }) });
-          await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: node.id, target_id: u.id, edge_type: "MEMBER_OF" }) });
-          if (cl) await api(`/api/nodes/${u.id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: cl.id }) });
-        }
-        await loadCase();
-        status(`imported ${picked.length} Instagram handle(s)`);
-      };
-    };
-  } else {
-    $("igQuick").style.display = "none";
   }
   $("nameQuick").style.display = (node.type === "display_name" || node.type === "person" || node.type === "company") ? "block" : "none";
   $("usernameQuick").style.display = (!isBulk && (node.type === "username" || (node.type === "display_name" && /^@?[a-zA-Z0-9_.\-]{2,64}$/.test(String(node.value || "").trim())))) ? "block" : "none";
