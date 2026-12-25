@@ -220,6 +220,12 @@
     #minimapVp { position:absolute; left:0; top:0; border:1px solid #fafafa; background:rgba(250,250,250,0.12); pointer-events:none; will-change:transform; }
     .tool-card.scan-card { width:418px; background:#0d0d0f; border-color:#3f3f46; }
     .tool-card.li-card { width:360px; }
+    @keyframes toolReveal { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+    @keyframes toolPulse { 0%,100% { opacity:.35; } 50% { opacity:.85; } }
+    .tool-card.tool-reveal { animation:toolReveal .32s cubic-bezier(.2,.7,.2,1) both; }
+    .tool-loading { display:flex; flex-direction:column; gap:6px; padding:4px 0; }
+    .tool-loading-bar { height:6px; border-radius:3px; background:var(--line2); animation:toolPulse 1.1s ease-in-out infinite; }
+    .tool-loading-bar.short { width:62%; }
     .li-summary { font-size:10px; line-height:1.4; color:#d4d4d8; margin-top:4px; }
     .li-top { display:flex; gap:8px; align-items:flex-start; margin-bottom:4px; }
     .li-avatar { width:42px; height:42px; border-radius:4px; object-fit:cover; border:1px solid var(--line); flex-shrink:0; background:#0b0b0d; }
@@ -445,7 +451,6 @@
       <div id="liQuick" style="display:none">
         <div class="sep"></div>
         <button class="act" id="actLiFetch">Fetch LinkedIn profile</button>
-        <button class="act" id="actLiExtractSlug">Extract LinkedIn slug</button>
         <button class="act" data-sub="subLiPassive">LinkedIn passive ▸</button>
         <div class="sub" id="subLiPassive"></div>
       </div>
@@ -843,9 +848,46 @@ function queuePosition(kind, id, x, y, pinned = true) {
   }, 300);
 }
 
+const pendingJobs = [];
+const justRevealedJobs = new Set();
+let _tempJobSeq = -1;
+
+async function runToolWithLoadingCard(node, toolName, opts = {}) {
+  const tempId = _tempJobSeq--;
+  const nodeId = node?.id ?? opts.nodeId;
+  const nodeType = node?.type ?? opts.type ?? "url";
+  const nodeVal = node?.value ?? opts.value ?? "";
+  const placeholder = {
+    id: tempId,
+    node_id: nodeId,
+    tool: toolName,
+    normalized_value: String(nodeVal),
+    status: "running",
+    result_status: "running",
+    x: (opts.x ?? ((node?.x || 0) + 280)),
+    y: (opts.y ?? (node?.y || 0)),
+    pinned: 1,
+    _pending: true,
+  };
+  pendingJobs.push(placeholder);
+  renderAll();
+  status(`running ${toolName}...`);
+  try {
+    const res = await api(`/api/cases/${caseId}/jobs`, {
+      method: "POST",
+      body: JSON.stringify({ node_id: nodeId, tool: toolName, type: nodeType, value: nodeVal }),
+    });
+    if (res?.job_id) justRevealedJobs.add(res.job_id);
+    return res;
+  } finally {
+    const idx = pendingJobs.findIndex(p => p.id === tempId);
+    if (idx !== -1) pendingJobs.splice(idx, 1);
+  }
+}
+
 // ---------- Left-to-Right Layered Auto-layout ----------
 function visibleToolJobs() {
-  return jobs.filter(j => j.node_id && j.status !== "rolled_back");
+  return [...jobs.filter(j => j.node_id && j.status !== "rolled_back"), ...pendingJobs];
 }
 
 function autoLayout(force = false, onlyMissing = false) {
@@ -1330,6 +1372,7 @@ function liSummaryHtml(ev) {
     ev.location,
     ev.followers != null ? `${ev.followers} followers` : "",
     ev.connections != null ? `${ev.connections} connections` : "",
+    ev.via ? `via ${ev.via}` : "",
   ].filter(Boolean).map(esc).join(" · ");
   const exp = (ev.experience || []).map(e => esc(liObjText(e, ["company", "title", "dates"]))).filter(Boolean).slice(0, 2);
   const edu = (ev.education || []).map(e => esc(liObjText(e, ["school", "degree", "dates"]))).filter(Boolean).slice(0, 2);
@@ -1357,6 +1400,7 @@ function liDetailHtml(ev, pivots = []) {
     ev.location,
     ev.followers != null ? `${ev.followers} followers` : "",
     ev.connections != null ? `${ev.connections} connections` : "",
+    ev.via ? `via ${ev.via}` : "",
   ].filter(Boolean).map(esc).join(" · ");
   const block = (title, rows) => rows.length
     ? `<h4>${esc(title)} (${rows.length})</h4>` + rows.map(r => `<div class="item">${r}</div>`).join("")
@@ -1481,10 +1525,27 @@ function renderNodesAndTools() {
     const live = liveScans.get(j.id);
     const isScan = j.tool === "username_scan";
     const isLi = j.tool === "linkedin";
-    el.className = "tool-card" + (isScan && live ? " scan-card" : "") + (isLi ? " li-card" : "");
+    const isPending = !!j._pending;
+    const isReveal = !isPending && justRevealedJobs.has(j.id);
+    if (isReveal) justRevealedJobs.delete(j.id);
+    el.className = "tool-card" + (isScan && live ? " scan-card" : "") + (isLi ? " li-card" : "") + (isReveal ? " tool-reveal" : "");
     el.dataset.jobId = j.id;
     el.style.left = (j.x || 0) + "px";
     el.style.top = (j.y || 0) + "px";
+    if (isPending) {
+      el.innerHTML = `
+        <div class="tool-head">
+          <strong>${esc(j.tool)}</strong>
+          <span class="badge warn">LOADING</span>
+        </div>
+        <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Target: ${esc(j.normalized_value)}</div>
+        <div class="tool-loading">
+          <div class="tool-loading-bar"></div>
+          <div class="tool-loading-bar short"></div>
+        </div>`;
+      nodesLayer.appendChild(el);
+      continue;
+    }
     const tab = toolTab[j.id] || "struct";
     const stCls = j.status === "error" ? "err" : (j.result_status === "unknown" ? "warn" : "ok");
     const stLbl = live && !live.done ? "SCANNING" : (j.status === "error" ? "ERROR" : (j.result_status === "found" ? "SUCCESS" : (j.result_status || j.status).toUpperCase()));
@@ -1530,14 +1591,12 @@ function renderNodesAndTools() {
       if (retry) retry.onclick = async (ev) => {
         ev.stopPropagation();
         const sn = state.nodes.find(n => n.id === j.node_id);
-        const value = sn?.value || j.normalized_value;
-        const type = sn?.type || "profile_url";
-        status("linkedin: retrying...");
         try {
-          const res = await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: j.node_id, tool: "linkedin", type, value }) });
+          const res = await runToolWithLoadingCard(sn, "linkedin", { nodeId: j.node_id, type: sn?.type || "profile_url", value: sn?.value || j.normalized_value, x: j.x, y: j.y });
           await loadCase();
           status(`linkedin: ${res?.result?.status || res?.status || "done"}`);
         } catch (err) {
+          renderAll();
           status(`linkedin retry failed: ${err.message || err}`);
         }
       };
@@ -2118,9 +2177,11 @@ function openNodeCtx(node, x, y) {
           for (const tn of targetNodes) {
             if (!accepts.includes(tn.type)) continue;
             if (toolName === "linkedin" && !/linkedin\.com\/in\//i.test(String(tn.value || ""))) continue;
-            count++;
-            status(`running ${toolName} (${count})...`);
-            await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: tn.id, tool: toolName, type: tn.type, value: tn.value }) });
+            try {
+              await runToolWithLoadingCard(tn, toolName);
+            } catch (err) {
+              status(`${toolName} failed: ${err.message || err}`);
+            }
           }
         }
         await loadCase();
@@ -2153,22 +2214,14 @@ function openNodeCtx(node, x, y) {
     ).join("");
     $("actLiFetch").onclick = async () => {
       hideMenus();
-      status("linkedin: fetching public profile...");
       try {
-        const res = await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: node.id, tool: "linkedin", type: node.type, value: node.value }) });
+        const res = await runToolWithLoadingCard(node, "linkedin");
         await loadCase();
         status(`linkedin: ${res?.result?.status || res?.status || "done"}`);
       } catch (err) {
+        renderAll();
         status(`linkedin: ${err.message || err}`);
       }
-    };
-    $("actLiExtractSlug").onclick = async () => {
-      hideMenus();
-      const res = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: cleanSlug }) });
-      await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: node.id, target_id: res.id, edge_type: "SAME_AS" }) });
-      await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: res.id, x: (node.x || 0) + 260, y: node.y || 0, pinned: true }] }) });
-      await loadCase();
-      status(`extracted slug: ${cleanSlug}`);
     };
   } else {
     $("liQuick").style.display = "none";
