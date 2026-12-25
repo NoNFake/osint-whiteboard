@@ -242,7 +242,7 @@ def _collapse_doubled_consonants(tok: str) -> str:
     return re.sub(r"([bcdfghjklmnpqrstvwxyz])\1+", r"\1", tok)
 
 
-def generate_handle_variants(handle: str, max_variants: int = 24) -> list[str]:
+def generate_handle_variants(handle: str, max_variants: int = 48) -> list[str]:
     """Generate realistic username permutations from a single handle."""
     stripped = handle.strip().lstrip("@")
     if not stripped:
@@ -268,9 +268,14 @@ def generate_handle_variants(handle: str, max_variants: int = 24) -> list[str]:
         cands.append(f"{tokens[0]}_{tokens[-1][0]}")
         cands.append(f"{tokens[0]}{tokens[-1][0]}")
         if len(tokens) == 2:
-            cands.append(f"{tokens[1]}_{tokens[0]}")
-            cands.append(f"{tokens[1]}{tokens[0]}")
-            cands.append(f"{tokens[1]}.{tokens[0]}")
+            a, b = tokens[0], tokens[1]
+            cands.extend([
+                f"{b}_{a}", f"{b}{a}", f"{b}.{a}",
+                f"{b}{a}{b}", f"{a}{b}{a}",
+                f"{b}_{a}_{b}", f"{a}_{b}_{a}",
+                f"{b}.{a}.{b}",
+                f"{a}__{b}", f"{b}__{a}",
+            ])
         collapsed = [_collapse_doubled_consonants(t) for t in tokens]
         if collapsed != tokens:
             for orig_t, col_t in zip(tokens, collapsed):
@@ -279,22 +284,30 @@ def generate_handle_variants(handle: str, max_variants: int = 24) -> list[str]:
             cands.append("_".join(collapsed))
             cands.append("".join(collapsed))
             if len(collapsed) == 2:
-                cands.append(f"{collapsed[1]}_{collapsed[0]}")
-                cands.append(f"{collapsed[1]}{collapsed[0]}")
-                cands.append(f"{collapsed[1]}.{collapsed[0]}")
+                ca, cb = collapsed[0], collapsed[1]
+                cands.extend([f"{cb}_{ca}", f"{cb}{ca}", f"{cb}.{ca}"])
         cands.append(f"_{'_'.join(tokens)}_")
+        cands.append(f"_{joined}")
+        cands.append(f"{joined}_")
+        cands.append(f"_{joined}_")
         if len(tokens) == 2:
             cands.append(f"_{tokens[1]}_{tokens[0]}_")
+            cands.append(f"_{tokens[1]}{tokens[0]}_")
         if collapsed != tokens and len(collapsed) == 2:
             cands.append(f"_{collapsed[1]}_{collapsed[0]}_")
             cands.append(f"_{collapsed[0]}_{collapsed[1]}_")
-        if len(tokens[0]) >= 4:
-            cands.append(tokens[0])
+        for t in tokens:
+            if t.isalpha() and len(t) >= 3:
+                cands.append(t)
+        if len(tokens) == 2 and tokens[0].isalpha() and tokens[1].isdigit():
+            a, b = tokens[0], tokens[1]
+            cands.extend([f"{a}0{b}", f"{a}{b}0", f"{b}{a}0", f"_{a}{b}", f"{a}{b}_"])
+            cands.extend([f"{a}{a}", f"{a}_{a}", f"{a}{a}{b}"])
     else:
         col_single = _collapse_doubled_consonants(tokens[0])
         if col_single != tokens[0] and len(col_single) >= 3:
             cands.append(col_single)
-        cands.append(f"_{joined}_")
+        cands.extend([f"_{joined}", f"{joined}_", f"_{joined}_", f"{joined}{joined}"])
 
     for pre in ("its_", "the_", "real_"):
         cands.append(f"{pre}{joined}")
@@ -328,4 +341,6 @@ if __name__ == "__main__":
     assert "yuriiklymenko" in ps and "yurii_klymenko" in ps and "yklymenko" in ps
     hv = generate_handle_variants("Shadd_Di")
     assert "shadddi" in hv and "di_shadd" in hv and "di_shad" in hv and "_di_shad_" in hv, hv
+    av = generate_handle_variants("art207")
+    assert "207art207" in av and "art207art" in av and "207_art_207" in av and "art" in av, av
     print("norm ok")
