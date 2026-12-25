@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import io
@@ -166,6 +167,13 @@ class DrawingIn(BaseModel):
     color: str = "#E4E4E7"
     width: float = 2.0
     points_json: str
+
+
+class ImagePasteIn(BaseModel):
+    image_b64: str
+    label: str | None = None
+    x: float | None = None
+    y: float | None = None
 
 
 @app.get("/")
@@ -434,6 +442,45 @@ async def read_snapshot(filename: str) -> FileResponse:
     if not path.exists():
         raise HTTPException(status_code=404, detail="Snapshot not found")
     return FileResponse(path)
+
+
+@app.post("/api/cases/{case_id}/image/paste")
+async def paste_image(case_id: int, body: ImagePasteIn) -> dict[str, Any]:
+    raw_in = body.image_b64.strip()
+    ext = "png"
+    m = re.match(r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$", raw_in, re.DOTALL | re.IGNORECASE)
+    if m:
+        ext = "jpg" if m.group(1).lower() == "jpeg" else m.group(1).lower()
+        b64 = m.group(2)
+    else:
+        b64 = raw_in
+    try:
+        data = base64.b64decode(b64, validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid base64 image") from exc
+    if not data or len(data) > 15_000_000:
+        raise HTTPException(status_code=400, detail="Image empty or exceeds 15MB")
+    snap_dir = Path("snapshots")
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(data).hexdigest()
+    fname = f"{digest}.{ext}"
+    fpath = snap_dir / fname
+    if not fpath.exists():
+        fpath.write_bytes(data)
+    rel = f"snapshots/{fname}"
+    node_id, created = await db.upsert_node(
+        case_id,
+        "image",
+        rel,
+        label=body.label or f"Screenshot {digest[:8]}",
+        origin_source="clipboard",
+        sha256=digest,
+        meta={"local_path": rel, "sha256": digest, "bytes": len(data)},
+    )
+    if body.x is not None and body.y is not None:
+        await db.save_positions([{"id": node_id, "kind": "node", "x": body.x, "y": body.y, "pinned": True}])
+    bus.publish({"type": "node", "case_id": case_id, "node_id": node_id, "created": created})
+    return {"id": node_id, "created": created, "filename": fname, "sha256": digest}
 
 
 @app.post("/api/nodes/{node_id}/image/similar")
