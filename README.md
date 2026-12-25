@@ -29,6 +29,7 @@ Local OSINT graph board. It uses FastAPI, SQLite (WAL/FTS5), and one HTML/Canvas
 
 - **Passive pivoting and local data**
   - `tools/page_extract`: reads GitHub REST, `/social_accounts`, profile README, GitLab API, LeetCode GraphQL, Twitch (`api.ivr.fi`), and generic HTML (`og:*`, JSON-LD, `itemprop`, `mailto:`, `tel:`, `rel=me`, IOCs).
+  - `tools/linkedin`: reads a public LinkedIn profile via the `scrapier.io` guest-view endpoint. Emits name, location, company/school, About IOCs, and a local avatar snapshot with pHash; keeps experience, education, posts, and viewer metadata in evidence. No login, no direct LinkedIn request. Right-click a LinkedIn URL node → **Fetch LinkedIn profile**; the Tool Card renders the profile inline and **Full profile** opens the complete dossier modal on the board (no browser tabs). On HTTP 429 the card shows the reason/reset time and a **Retry** button.
   - `display_name` pivoting: UA/RU transliteration, username pattern generator, context Google Dorks, `local_dumps`, and `github_commits`.
   - Nick variants generator (`core/norm.py`): right-click a `username` node and select **Generate nick variants** to add and scan similar handles.
   - Local `image` nodes save to `snapshots/<sha256>.<ext>`. The board sends zero external image requests on load.
@@ -87,14 +88,14 @@ core/
   runner.py            Subprocess tool plugin runner
   sse.py               Batched SSE event bus
   username_scan.py     Async curl_cffi + WhatsMyName scanner
-tools/                 21 OSINT plugins (manifest.json + run.py)
+tools/                 22 OSINT plugins (manifest.json + run.py)
 tests/stress_1000.py   1,200-node / 1,500-edge SQLite and SSE stress test
 docs/preview.jpeg      Board screenshot
 ```
 
 ## Tools (`tools/`)
 
-- **Pure OSINT / passive (17):** `page_extract`, `whois_dns`, `crt_sh`, `trackers`, `urlscan`, `wayback`, `tg_web`, `vk_open`, `github_commits`, `ghunt_gravatar`, `holehe`, `phone_offline`, `email_headers`, `exif_docs`, `media_local`, `local_dumps`, `crypto_trace`
+- **Pure OSINT / passive (18):** `page_extract`, `linkedin`, `whois_dns`, `crt_sh`, `trackers`, `urlscan`, `wayback`, `tg_web`, `vk_open`, `github_commits`, `ghunt_gravatar`, `holehe`, `phone_offline`, `email_headers`, `exif_docs`, `media_local`, `local_dumps`, `crypto_trace`
 - **BYOK (4):** `shodan`, `censys`, `leaks_byok`, `tgstat`
 
 ## Tests
@@ -108,7 +109,7 @@ uv run python -m tests.stress_1000
 
 - `.gitignore` excludes `osint.db*`, `vault/`, `snapshots/`, `perf.log`, and `.env`.
 - `api.py` has **no authentication**. Do not expose port `8000` directly to the internet. Put Cloudflare Access or HTTP Basic Auth in front of it if you host it remotely.
-- Sites with login walls or anti-bot gates (for example, LinkedIn) return `unknown` (`login_wall`) with manual links. The scanner does not try to bypass them.
+- Sites with login walls or anti-bot gates return `unknown` (`login_wall`) with manual links from `page_extract`. For public LinkedIn profiles run the `linkedin` tool: it never logs in and never calls `linkedin.com`; it reads the same logged-out guest view through the `scrapier.io` viewer, with a free-tier rate limit (HTTP 429 returns `unknown` with manual links).
 
 ## License
 

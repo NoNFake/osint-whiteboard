@@ -389,7 +389,9 @@ class Database:
             return None
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(row["finished_at"].replace("Z", "+00:00"))).total_seconds()
         if age <= ttl_seconds:
-            return json.loads(row["result_json"])
+            result = json.loads(row["result_json"])
+            # unknown is transient (429, timeout, challenge); do not poison cache with it
+            return None if result.get("status") == "unknown" else result
         return None
 
     async def ingest(
@@ -635,6 +637,10 @@ async def _self_check() -> None:
         await db.finish_job(jid, "done", result_status="found", origin_source="telegram_public_web", result_json=sample)
         assert len(res["created_nodes"]) == 1 and len(res["created_edges"]) == 1
         assert await db.get_cached_job("tg_web", "durov", 60) is not None
+        jid2 = await db.create_job(cid, "tg_web", "durov", node_id=src)
+        transient = {"tool": "tg_web", "status": "unknown", "evidence": {"http_status": 429}, "pivots": []}
+        await db.finish_job(jid2, "done", result_status="unknown", result_json=transient)
+        assert await db.get_cached_job("tg_web", "durov", 60) is None
         assert len(await db.search_nodes(cid, "Pavel")) == 1
         rb = await db.rollback_job(jid)
         assert rb == {"deleted_edges": 1, "deleted_nodes": 1}
