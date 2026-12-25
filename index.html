@@ -484,7 +484,7 @@
 
 <script>
 const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS","SAME_AVATAR","CONTRADICTS"];
-const ENTITY_TYPES = ["username","email","phone","profile_url","url","domain","ip","tg_id","vk_id","display_name","person","image","btc","eth","trc20","ton","restricted","note"];
+const ENTITY_TYPES = ["username","email","phone","profile_url","url","domain","ip","tg_id","vk_id","display_name","person","company","location","image","btc","eth","trc20","ton","restricted","note"];
 const activeEdges = new Set(EDGE_TYPES);
 let caseId = null, tools = [], jobs = [];
 let state = { nodes:[], edges:[], clusters:[], comments:[], drawings:[] };
@@ -1942,10 +1942,13 @@ function openNodeCtx(node, x, y) {
       ? `<button class="act" id="runMatrixScanBtn" style="color:#fafafa;font-weight:600">Matrix scan (curl_cffi)${uNodes.length > 1 ? ` (${uNodes.length})` : ""}</button><div class="sep"></div>`
       : "";
     $("subCheck").innerHTML = matrixBtn + (compat.length
-      ? compat.map(t => {
-          const matching = targetNodes.filter(n => (t.accepts || []).includes(n.type));
+      ? compat.filter(t => {
+          if (t.name !== "linkedin") return true;
+          return targetNodes.some(n => (t.accepts || []).includes(n.type) && /linkedin\.com\/in\//i.test(String(n.value || "")));
+        }).map(t => {
+          const matching = targetNodes.filter(n => (t.accepts || []).includes(n.type) && (t.name !== "linkedin" || /linkedin\.com\/in\//i.test(String(n.value || ""))));
           const noKey = t.configured === false;
-          const ran = matching.length > 0 && matching.every(n => jobs.some(j => j.node_id === n.id && j.tool === t.name && j.status === "done"));
+          const ran = matching.length > 0 && matching.every(n => jobs.some(j => j.node_id === n.id && j.tool === t.name && j.status === "done" && j.result_status !== "unknown"));
           const cntTag = isBulk ? ` <span class="muted">(${matching.length})</span>` : "";
           const tag = noKey ? ' <span class="muted">(no key)</span>' : ran ? ' <span class="muted">(done)</span>' : "";
           return `<label style="display:block"><input type="checkbox" value="${t.name}" ${noKey || ran ? "" : "checked"} ${noKey ? "disabled" : ""}> ${t.name}${cntTag}${tag}</label>`;
@@ -1967,6 +1970,7 @@ function openNodeCtx(node, x, y) {
           const accepts = toolObj?.accepts || [];
           for (const tn of targetNodes) {
             if (!accepts.includes(tn.type)) continue;
+            if (toolName === "linkedin" && !/linkedin\.com\/in\//i.test(String(tn.value || ""))) continue;
             count++;
             status(`running ${toolName} (${count})...`);
             await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: tn.id, tool: toolName, type: tn.type, value: tn.value }) });

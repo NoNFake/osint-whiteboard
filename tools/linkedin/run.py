@@ -97,12 +97,12 @@ def make_pivot_adder():
 
 
 def archive_avatar(image_url: str, add) -> dict:
-    if not image_url:
+    if not image_url or not image_url.lower().startswith(("http://", "https://")):
         return {}
     try:
         req = urllib.request.Request(image_url, headers={"User-Agent": USER_AGENT})
         with opener().open(req, timeout=20) as resp:
-            raw = resp.read()
+            raw = resp.read(5_000_000)
             ctype = (resp.headers.get("content-type") or "").lower()
         digest = hashlib.sha256(raw).hexdigest()
         ext = "jpg" if "jpeg" in ctype or "jpg" in ctype else "webp" if "webp" in ctype else "gif" if "gif" in ctype else "png"
@@ -297,5 +297,20 @@ def main() -> None:
     print(json.dumps(lookup(args.value, Path(args.vault_dir)), ensure_ascii=False))
 
 
+def _self_check() -> None:
+    import tempfile
+    assert parse_slug("https://www.linkedin.com/in/test-user-123/") == "test-user-123"
+    assert parse_slug("https://github.com/test") is None
+    with tempfile.TemporaryDirectory() as tmp:
+        sample = {"ok": True, "data": {"name": "Test User", "location": "Kyiv", "experience": [{"company": "Acme"}]}}
+        res = build_result("test-user", sample, json.dumps(sample).encode(), 200, Path(tmp))
+        assert res["status"] == "found" and res["confidence"] == "high"
+        assert {"display_name", "location", "company"}.issubset({p["type"] for p in res["pivots"]})
+    print("linkedin ok")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 1:
+        _self_check()
+    else:
+        main()
