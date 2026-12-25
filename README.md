@@ -29,7 +29,7 @@ Local OSINT graph board. It uses FastAPI, SQLite (WAL/FTS5), and one HTML/Canvas
 
 - **Passive pivoting and local data**
   - `tools/page_extract`: reads GitHub REST, `/social_accounts`, profile README, GitLab API, LeetCode GraphQL, Twitch (`api.ivr.fi`), and generic HTML (`og:*`, JSON-LD, `itemprop`, `mailto:`, `tel:`, `rel=me`, IOCs).
-  - `tools/linkedin`: reads a public LinkedIn profile via the `scrapier.io` guest-view endpoint. Emits name, location, company/school, About IOCs, and a local avatar snapshot with pHash; keeps experience, education, posts, and viewer metadata in evidence. No login, no direct LinkedIn request. Right-click a LinkedIn URL node → **Fetch LinkedIn profile**; the Tool Card renders the profile inline and **Full profile** opens the complete dossier modal on the board (no browser tabs). On HTTP 429 the card shows the reason/reset time and a **Retry** button.
+  - `tools/linkedin`: reads a public LinkedIn profile via the `scrapier.io` guest-view endpoint, and falls back to the same guest view through Google Translate's web proxy (`www-linkedin-com.translate.goog`, JSON-LD `Person`) when Scrapier returns 429/fails. Emits name, location, company/school, About IOCs, and a local avatar snapshot with pHash; keeps experience, education, posts, and viewer metadata in evidence. No login, no direct LinkedIn request. Right-click a LinkedIn URL node → **Fetch LinkedIn profile**; the Tool Card renders the profile inline and **Full profile** opens the complete dossier modal on the board (no browser tabs). If both sources fail, the card shows the reason/reset time and a **Retry** button.
   - `display_name` pivoting: UA/RU transliteration, username pattern generator, context Google Dorks, `local_dumps`, and `github_commits`.
   - Nick variants generator (`core/norm.py`): right-click a `username` node and select **Generate nick variants** to add and scan similar handles.
   - Local `image` nodes save to `snapshots/<sha256>.<ext>`. The board sends zero external image requests on load.
@@ -109,7 +109,7 @@ uv run python -m tests.stress_1000
 
 - `.gitignore` excludes `osint.db*`, `vault/`, `snapshots/`, `perf.log`, and `.env`.
 - `api.py` has **no authentication**. Do not expose port `8000` directly to the internet. Put Cloudflare Access or HTTP Basic Auth in front of it if you host it remotely.
-- Sites with login walls or anti-bot gates return `unknown` (`login_wall`) with manual links from `page_extract`. For public LinkedIn profiles run the `linkedin` tool: it never logs in and never calls `linkedin.com`; it reads the same logged-out guest view through the `scrapier.io` viewer, with a free-tier rate limit (HTTP 429 returns `unknown` with manual links).
+- Sites with login walls or anti-bot gates return `unknown` (`login_wall`) with manual links from `page_extract`. For public LinkedIn profiles run the `linkedin` tool: it never logs in and never calls `linkedin.com`; it reads the logged-out guest view through the `scrapier.io` viewer, then falls back to the Google Translate proxy (JSON-LD) when Scrapier rate-limits (HTTP 429). Only when both fail does it return `unknown` with manual links.
 
 ## License
 
