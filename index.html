@@ -1564,6 +1564,7 @@ function igSummaryHtml(ev) {
   return `<div class="ig-summary">
     <div class="ig-title">@${esc(u)}${ev.full_name && ev.full_name !== ev.username ? ` <span class="muted" style="font-weight:400">${esc(ev.full_name)}</span>` : ""}</div>
     ${meta ? `<div class="li-meta">${meta}</div>` : ""}
+    <div class="li-meta">${esc(ev.via === "picuki_mirror" ? "via Picuki mirror (no login)" : "via Instagram API")}${ev.primary_failure ? ` · direct API: ${esc(ev.primary_failure.reason || "failed")}` : ""}</div>
     ${ev.biography ? `<div class="ig-note">${esc(String(ev.biography).slice(0, 220))}</div>` : ""}
     <div class="li-meta">fetched: ${fN} followers${ev.followers_complete ? "" : " (partial)"} · ${gN} following${ev.following_complete ? "" : " (partial)"}</div>
     ${notes ? `<div class="li-err">${notes}</div>` : ""}
@@ -1577,7 +1578,12 @@ function igErrorHtml(parsed, job) {
   const ev = parsed?.evidence || {};
   const msg = [ev.reason, ev.error, typeof parsed?.error === "string" ? parsed.error : "", job.error]
     .filter(Boolean).join(" · ");
-  const hint = ev.hint || (ev.reason === "login_required" ? "INSTAGRAM_SESSIONID missing, invalid or expired" : "");
+  const hint = ev.hint || (
+    ev.reason === "mirror_browser_unavailable" ? "Chrome not found for Picuki mirror; set CHROME_PATH" :
+    ev.reason === "login_required" ? "INSTAGRAM_SESSIONID invalid/expired; Picuki mirror also failed" :
+    (ev.reason === "mirror_timeout" || ev.reason === "mirror_cooldown" || ev.reason === "mirror_more_unavailable") ? "Picuki mirror slow/cooldown; retry in ~30s" :
+    ev.reason === "private_profile" ? "private profile; followers/following are not public" : ""
+  );
   return `<div class="li-err">${esc(msg || "no data")}${hint ? ` · ${esc(hint)}` : ""}</div>
     <button class="primary li-more" data-ig-retry="1">Retry</button>`;
 }
