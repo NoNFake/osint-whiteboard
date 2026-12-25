@@ -19,6 +19,8 @@ EDGE_TYPES = {
     "TRANSFERRED_TO",
     "MENTIONED_IN",
     "MEMBER_OF",
+    "FOLLOWS",
+    "FOLLOWED_BY",
     "SAME_AS",
     "SAME_AVATAR",
     "CONTRADICTS",

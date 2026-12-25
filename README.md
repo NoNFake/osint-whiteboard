@@ -30,6 +30,7 @@ Local OSINT graph board. It uses FastAPI, SQLite (WAL/FTS5), and one HTML/Canvas
 - **Passive pivoting and local data**
   - `tools/page_extract`: reads GitHub REST, `/social_accounts`, profile README, GitLab API, LeetCode GraphQL, Twitch (`api.ivr.fi`), and generic HTML (`og:*`, JSON-LD, `itemprop`, `mailto:`, `tel:`, `rel=me`, IOCs).
   - `tools/linkedin`: reads a public LinkedIn profile via the `scrapier.io` guest-view endpoint, and falls back to the same guest view through Google Translate's web proxy (`www-linkedin-com.translate.goog`, JSON-LD `Person`) when Scrapier returns 429/fails. Emits name, location, company/school, About IOCs, and a local avatar snapshot with pHash; keeps experience, education, posts, and viewer metadata in evidence. No login, no direct LinkedIn request. Right-click a LinkedIn URL node → **Fetch LinkedIn profile**; the Tool Card renders the profile inline and **Full profile** opens the complete dossier modal on the board (no browser tabs). If both sources fail, the card shows the reason/reset time and a **Retry** button.
+  - `tools/instagram` (BYOK `INSTAGRAM_SESSIONID`): resolves the public profile from `xig_user_by_username` HTML data, then pages `friendships/<pk>/followers/` and `/following/` through Instagram's logged-in web API (`count=50`, `max_id`, 2–5 s delay). Full lists go to `vault/`; `username` nodes are emitted with `FOLLOWED_BY` / `FOLLOWS` edges. Right-click an Instagram URL node → **Fetch IG followers + following**; the card shows counts and **Followers (N)** / **Following (M)** open searchable in-board modals. Default cap `INSTAGRAM_MAX_ACCOUNTS=1000` per list (`0` = unlimited, 500-page guard); login/checkpoint/429 errors stop with a partial result and the reason in the card. Without a sessionid Instagram answers `401 {"require_login": true}`.
   - `display_name` pivoting: UA/RU transliteration, username pattern generator, context Google Dorks, `local_dumps`, and `github_commits`.
   - Nick variants generator (`core/norm.py`): right-click a `username` node and select **Generate nick variants** to add and scan similar handles.
   - Local `image` nodes save to `snapshots/<sha256>.<ext>`. The board sends zero external image requests on load.
@@ -73,7 +74,8 @@ OSINT_DEBUG=1 uv run uvicorn api:app --reload --timeout-graceful-shutdown 1
 Set optional variables in `.env` (ignored by git):
 
 - **Proxy (used by `core/username_scan.py`):** `PROXY_POOL` (comma-separated list), `OSINT_PROXY`
-- **BYOK tool keys:** `SHODAN_API_KEY`, `CENSYS_API_TOKEN`, `LEAKS_API_KEY`, `LEAKS_API_URL`, `TGSTAT_TOKEN`
+- **BYOK tool keys:** `SHODAN_API_KEY`, `CENSYS_API_TOKEN`, `LEAKS_API_KEY`, `LEAKS_API_URL`, `TGSTAT_TOKEN`, `INSTAGRAM_SESSIONID` (the `sessionid` cookie of a logged-in instagram.com account)
+- **Instagram audience limits:** `INSTAGRAM_MAX_ACCOUNTS` (per list, default `1000`; `0` removes the cap, 500-page hard guard)
 - **Debug:** `OSINT_DEBUG=1`
 
 ## Project Files
@@ -88,7 +90,7 @@ core/
   runner.py            Subprocess tool plugin runner
   sse.py               Batched SSE event bus
   username_scan.py     Async curl_cffi + WhatsMyName scanner
-tools/                 22 OSINT plugins (manifest.json + run.py)
+tools/                 23 OSINT plugins (manifest.json + run.py)
 tests/stress_1000.py   1,200-node / 1,500-edge SQLite and SSE stress test
 docs/preview.jpeg      Board screenshot
 ```
@@ -96,7 +98,7 @@ docs/preview.jpeg      Board screenshot
 ## Tools (`tools/`)
 
 - **Pure OSINT / passive (18):** `page_extract`, `linkedin`, `whois_dns`, `crt_sh`, `trackers`, `urlscan`, `wayback`, `tg_web`, `vk_open`, `github_commits`, `ghunt_gravatar`, `holehe`, `phone_offline`, `email_headers`, `exif_docs`, `media_local`, `local_dumps`, `crypto_trace`
-- **BYOK (4):** `shodan`, `censys`, `leaks_byok`, `tgstat`
+- **BYOK (5):** `shodan`, `censys`, `leaks_byok`, `tgstat`, `instagram`
 
 ## Tests
 
@@ -110,6 +112,7 @@ uv run python -m tests.stress_1000
 - `.gitignore` excludes `osint.db*`, `vault/`, `snapshots/`, `perf.log`, and `.env`.
 - `api.py` has **no authentication**. Do not expose port `8000` directly to the internet. Put Cloudflare Access or HTTP Basic Auth in front of it if you host it remotely.
 - Sites with login walls or anti-bot gates return `unknown` (`login_wall`) with manual links from `page_extract`. For public LinkedIn profiles run the `linkedin` tool: it never logs in and never calls `linkedin.com`; it reads the logged-out guest view through the `scrapier.io` viewer, then falls back to the Google Translate proxy (JSON-LD) when Scrapier rate-limits (HTTP 429). Only when both fail does it return `unknown` with manual links.
+- Instagram followers/following are login-gated (`401 require_login`): `tools/instagram` sends only the `INSTAGRAM_SESSIONID` cookie supplied via env, never a password. It stops on `login_required` / `checkpoint_required` / `429`, keeps any pages already fetched, and records the error in evidence.
 
 ## License
 
