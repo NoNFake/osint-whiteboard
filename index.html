@@ -2456,7 +2456,7 @@ $("actNickVariants").onclick = async () => {
         method: "POST",
         body: JSON.stringify({ source_id: node.id, target_id: u.id, edge_type: "MENTIONED_IN" }),
       });
-      created.push(u);
+      created.push({ id: u.id, value: handle });
     }
     await loadCase();
     if (andScan) {
@@ -2921,6 +2921,7 @@ function fmtMMSS(sec) {
 }
 
 function startMatrixScan(node) {
+  if (!node || !node.value) return Promise.resolve();
   return new Promise((resolve) => {
   const tip = $("scanTip");
   const root = document.createElement("div");
