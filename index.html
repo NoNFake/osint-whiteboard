@@ -428,6 +428,12 @@
       <button class="act" id="actOpenUrl">Open URL</button>
       <button class="act" id="actExtractDomain">Extract domain</button>
       <button class="act" id="actCopyUrl">Copy URL</button>
+      <div id="liQuick" style="display:none">
+        <div class="sep"></div>
+        <button class="act" id="actLiExtractSlug">Extract LinkedIn slug</button>
+        <button class="act" data-sub="subLiPassive">LinkedIn passive ▸</button>
+        <div class="sub" id="subLiPassive"></div>
+      </div>
     </div>
     <div id="nameQuick" style="display:none">
       <div class="sep"></div>
@@ -1971,6 +1977,40 @@ function openNodeCtx(node, x, y) {
     }
   }
   $("urlQuick").style.display = (node.type === "profile_url" || node.type === "url") ? "block" : "none";
+  const liMatch = (node.type === "profile_url" || node.type === "url")
+    ? String(node.value || "").match(/linkedin\.com\/in\/([^/?#]+)/i)
+    : null;
+  if (liMatch) {
+    const rawSlug = decodeURIComponent(liMatch[1]).replace(/\/+$/, "");
+    // Strip LinkedIn random trailing hex/digit suffix (e.g. john-doe-1a2b3c4d -> john-doe)
+    const cleanSlug = rawSlug.replace(/-[0-9a-f]{6,}$/i, "") || rawSlug;
+    const slugPhrase = cleanSlug.replace(/[-_]+/g, " ").trim();
+    const qIn = encodeURIComponent(`site:linkedin.com/in/ "${rawSlug}"`);
+    const qPosts = encodeURIComponent(`site:linkedin.com/posts/ "${slugPhrase}"`);
+    const links = [
+      ["Google (profile)", `https://www.google.com/search?q=${qIn}`],
+      ["Google (posts)", `https://www.google.com/search?q=${qPosts}`],
+      ["Bing", `https://www.bing.com/search?q=${qIn}`],
+      ["DuckDuckGo", `https://duckduckgo.com/?q=${qIn}`],
+      ["Yandex", `https://yandex.com/search/?text=${qIn}`],
+      ["Wayback", `https://web.archive.org/web/*/linkedin.com/in/${encodeURIComponent(rawSlug)}*`],
+      ["archive.today", `https://archive.today/https://www.linkedin.com/in/${encodeURIComponent(rawSlug)}`],
+    ];
+    $("liQuick").style.display = "block";
+    $("subLiPassive").innerHTML = links.map(([name, url]) =>
+      `<a class="act" style="display:block;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`
+    ).join("");
+    $("actLiExtractSlug").onclick = async () => {
+      hideMenus();
+      const res = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: cleanSlug }) });
+      await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: node.id, target_id: res.id, edge_type: "SAME_AS" }) });
+      await api("/api/nodes/positions", { method: "PATCH", body: JSON.stringify({ items: [{ kind: "node", id: res.id, x: (node.x || 0) + 260, y: node.y || 0, pinned: true }] }) });
+      await loadCase();
+      status(`extracted slug: ${cleanSlug}`);
+    };
+  } else {
+    $("liQuick").style.display = "none";
+  }
   $("nameQuick").style.display = (node.type === "display_name" || node.type === "person" || node.type === "company") ? "block" : "none";
   $("usernameQuick").style.display = (!isBulk && node.type === "username") ? "block" : "none";
   $("actRemoveCluster").style.display = targetNodes.some(n => n.cluster_id) ? "block" : "none";
