@@ -857,6 +857,7 @@ async function runToolWithLoadingCard(node, toolName, opts = {}) {
   const nodeId = node?.id ?? opts.nodeId;
   const nodeType = node?.type ?? opts.type ?? "url";
   const nodeVal = node?.value ?? opts.value ?? "";
+  const ctrl = new AbortController();
   const placeholder = {
     id: tempId,
     node_id: nodeId,
@@ -868,6 +869,8 @@ async function runToolWithLoadingCard(node, toolName, opts = {}) {
     y: (opts.y ?? (node?.y || 0)),
     pinned: 1,
     _pending: true,
+    _moved: false,
+    _abort: ctrl,
   };
   pendingJobs.push(placeholder);
   renderAll();
@@ -875,10 +878,25 @@ async function runToolWithLoadingCard(node, toolName, opts = {}) {
   try {
     const res = await api(`/api/cases/${caseId}/jobs`, {
       method: "POST",
+      signal: ctrl.signal,
       body: JSON.stringify({ node_id: nodeId, tool: toolName, type: nodeType, value: nodeVal }),
     });
-    if (res?.job_id) justRevealedJobs.add(res.job_id);
+    if (res?.job_id) {
+      justRevealedJobs.add(res.job_id);
+      if (placeholder._moved) {
+        await api("/api/nodes/positions", {
+          method: "PATCH",
+          body: JSON.stringify({ items: [{ kind: "job", id: res.job_id, x: placeholder.x, y: placeholder.y, pinned: true }] }),
+        });
+      }
+    }
     return res;
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      status(`stopped ${toolName}`);
+      return null;
+    }
+    throw err;
   } finally {
     const idx = pendingJobs.findIndex(p => p.id === tempId);
     if (idx !== -1) pendingJobs.splice(idx, 1);
@@ -1297,7 +1315,7 @@ function attachDrag(el, kind, item) {
     const group = [...selected].map(k => {
       const [gk, gidStr] = k.split(":");
       const gid = Number(gidStr);
-      const obj = gk === "job" ? jobs.find(x => x.id === gid) : state.nodes.find(x => x.id === gid);
+      const obj = gk === "job" ? visibleToolJobs().find(x => x.id === gid) : state.nodes.find(x => x.id === gid);
       const dom = nodesLayer.querySelector(gk === "job" ? `[data-job-id="${gid}"]` : `[data-node-id="${gid}"]`);
       return obj && dom ? { kind: gk, obj, dom, ox: obj.x || 0, oy: obj.y || 0, opinned: !!obj.pinned } : null;
     }).filter(Boolean);
@@ -1345,12 +1363,16 @@ function attachDrag(el, kind, item) {
       if (panRaf) { cancelAnimationFrame(panRaf); panRaf = 0; }
       el.onpointermove = null; el.onpointerup = null;
       if (moved) {
-        undoStack.push({
-          type: "move",
-          caseId,
-          items: group.map(g => ({ kind: g.kind, id: g.obj.id, x: g.ox, y: g.oy, pinned: g.opinned })),
-        });
-        for (const g of group) queuePosition(g.kind, g.obj.id, g.obj.x, g.obj.y, true);
+        for (const g of group) { if (g.obj._pending) g.obj._moved = true; }
+        const persist = group.filter(g => !g.obj._pending);
+        if (persist.length) {
+          undoStack.push({
+            type: "move",
+            caseId,
+            items: persist.map(g => ({ kind: g.kind, id: g.obj.id, x: g.ox, y: g.oy, pinned: g.opinned })),
+          });
+          for (const g of persist) queuePosition(g.kind, g.obj.id, g.obj.x, g.obj.y, true);
+        }
       }
     };
   };
@@ -1542,7 +1564,16 @@ function renderNodesAndTools() {
         <div class="tool-loading">
           <div class="tool-loading-bar"></div>
           <div class="tool-loading-bar short"></div>
-        </div>`;
+        </div>
+        <button data-stop="1" style="width:100%;margin-top:6px">Stop</button>`;
+      el.querySelector("[data-stop]").onclick = (ev) => {
+        ev.stopPropagation();
+        j._abort?.abort();
+        const idx = pendingJobs.findIndex(p => p.id === j.id);
+        if (idx !== -1) pendingJobs.splice(idx, 1);
+        renderAll();
+      };
+      attachDrag(el, "job", j);
       nodesLayer.appendChild(el);
       continue;
     }
