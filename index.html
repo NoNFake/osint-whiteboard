@@ -705,6 +705,25 @@ function updateSelectionUI() {
   renderInspector();
 }
 
+function normHandle(s) {
+  return String(s || "").toLowerCase().trim().replace(/^@/, "").replace(/[_\-.\s]+/g, "");
+}
+function findSimilarNodes(n) {
+  if (!n || !["username", "display_name", "person"].includes(n.type)) return [];
+  const key = normHandle(n.label || n.value);
+  if (key.length < 3) return [];
+  return state.nodes.filter(x => {
+    if (x.id === n.id || !["username", "display_name", "person", "profile_url"].includes(x.type)) return false;
+    let other = x.label || x.value;
+    if (x.type === "profile_url") {
+      const parts = String(x.value || "").split("?")[0].split("#")[0].split("/").filter(Boolean);
+      other = parts[parts.length - 1] || "";
+    }
+    const okey = normHandle(other);
+    return okey.length >= 3 && okey === key;
+  });
+}
+
 function renderInspector() {
   const panel = $("inspectorPanel");
   if (!panel) return;
@@ -718,6 +737,14 @@ function renderInspector() {
   const cmts = (state.comments || []).filter(c => c.node_id === n.id);
   const evUrl = safeUrl(n.evidence_url);
   const sha = n.sha256 || "";
+  const sim = findSimilarNodes(n);
+  const simHtml = sim.length
+    ? `<h4>Similar on board (${sim.length})</h4>` +
+      `<div style="max-height:90px;overflow:auto">${sim.slice(0, 12).map(s => {
+        const linked = state.edges.some(e => (e.source_id === n.id && e.target_id === s.id) || (e.source_id === s.id && e.target_id === n.id));
+        return `<div class="row" style="margin-bottom:3px;gap:4px"><span class="muted" style="flex:1;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer" data-ins-fid="${s.id}">[${esc(s.type)}] ${esc(s.label || s.value)}</span>${linked ? "" : `<button data-ins-link="${s.id}" style="padding:1px 5px;font-size:9px">Link</button>`}</div>`;
+      }).join("")}</div>`
+    : "";
   panel.innerHTML =
     `<div class="row" style="justify-content:space-between;margin-bottom:6px">
       <strong style="font-size:11px;text-transform:uppercase">${esc(n.type)}</strong>
@@ -744,6 +771,7 @@ function renderInspector() {
       const arrow = e.source_id === n.id ? "→" : "←";
       return `<div class="muted" style="font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer" data-ins-fid="${otherId}">${arrow} ${esc(e.edge_type)} ${esc(other ? (other.label || other.value) : "#" + otherId)}</div>`;
     }).join("") || '<span class="muted">none</span>'}</div>
+    ${simHtml}
     <h4>Comments (${cmts.length})</h4>
     <div style="max-height:80px;overflow:auto;margin-bottom:4px">${cmts.map(c => `<div class="item" style="white-space:pre-wrap;font-size:10px">${esc(c.text)}</div>`).join("") || '<span class="muted">none</span>'}</div>
     <div class="row" style="margin-bottom:0"><input id="insCmtIn" placeholder="Add note..." style="flex:1" /><button id="insCmtBtn" class="primary">+</button></div>`;
@@ -764,6 +792,13 @@ function renderInspector() {
   };
   panel.querySelectorAll("[data-ins-fid]").forEach(el => {
     el.onclick = () => focusNode(Number(el.dataset.insFid));
+  });
+  panel.querySelectorAll("[data-ins-link]").forEach(el => {
+    el.onclick = async () => {
+      const tid = Number(el.dataset.insLink);
+      await api(`/api/cases/${caseId}/edges`, { method: "POST", body: JSON.stringify({ source_id: n.id, target_id: tid, edge_type: "SAME_AS", confidence: "medium" }) });
+      await loadCase();
+    };
   });
   const addCmt = async () => {
     const text = $("insCmtIn").value.trim();
@@ -1517,8 +1552,9 @@ function renderNodesAndTools() {
         `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:3px;align-items:center">${isRes ? `<span class="sens-badge">restricted</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf)}</span></span></div>` +
         imgPreview + ph;
     } else {
+      const simTag = findSimilarNodes(n).length ? `<span class="muted" style="font-size:10px;color:var(--warn)" title="Similar nick on board">match</span>` : "";
       el.innerHTML =
-        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:3px;align-items:center">${isRes ? `<span class="sens-badge">restricted</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf)}</span></span></div>` +
+        `<div class="node-head"><span class="node-type">${esc(n.type)}</span><span style="display:flex;gap:5px;align-items:center">${simTag}${isRes ? `<span class="sens-badge">restricted</span>` : ""}<span class="conf-badge ${esc(conf)}">${esc(conf)}</span></span></div>` +
         `<div class="node-val" title="${esc(n.label || n.value)}">${esc(n.label || n.value)}</div>`;
     }
     attachDrag(el, "node", n);
