@@ -583,6 +583,22 @@ def main() -> None:
                 if idx + 1 < len(path_parts):
                     if extract_faceit_profile(client, vault_dir, path_parts[idx + 1]):
                         return
+            if host == "instagram.com" and path_parts:
+                ig_user = path_parts[0].lstrip("@")
+                if ig_user and ig_user.lower() not in {"p", "reel", "reels", "stories", "explore", "accounts"}:
+                    pivots, add = make_pivot_adder()
+                    add("url", f"https://www.instagram.com/{quote(ig_user, safe='')}/followers/", "MENTIONED_IN")
+                    add("url", f"https://www.instagram.com/{quote(ig_user, safe='')}/following/", "MENTIONED_IN")
+                    add("url", f"https://web.archive.org/web/*/instagram.com/{quote(ig_user, safe='')}*", "MENTIONED_IN")
+                    add("url", f"https://www.google.com/search?q={quote(f'site:instagram.com \"{ig_user}\"')}", "MENTIONED_IN")
+                    emit("instagram_manual_fallback", "unknown", "low", {
+                        "url": url,
+                        "reason": "login_wall",
+                        "note": "Instagram hides followers/following behind login. Open links manually and use right-click -> Import followers/following.",
+                        "valid_from": now(),
+                        "valid_to": None,
+                    }, pivots)
+                    return
             # LinkedIn requires login/anti-bot verification — never bypass; return legitimate manual/archive links
             if host == "linkedin.com":
                 pivots, add = make_pivot_adder()
