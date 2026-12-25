@@ -29,7 +29,7 @@ Local OSINT graph board. It uses FastAPI, SQLite (WAL/FTS5), and one HTML/Canvas
 
 - **Passive pivoting and local data**
   - `tools/page_extract`: reads GitHub REST, `/social_accounts`, profile README, GitLab API, LeetCode GraphQL, Twitch (`api.ivr.fi`), and generic HTML (`og:*`, JSON-LD, `itemprop`, `mailto:`, `tel:`, `rel=me`, IOCs).
-  - `tools/linkedin`: reads a public LinkedIn profile via the `scrapier.io` guest-view endpoint. Emits name, location, company/school, About IOCs, and a local avatar snapshot with pHash; keeps experience, education, posts, and viewer metadata in evidence. No login, no direct LinkedIn request.
+  - `tools/linkedin`: reads a public LinkedIn profile via the `scrapier.io` guest-view endpoint. Emits name, location, company/school, About IOCs, and a local avatar snapshot with pHash; keeps experience, education, posts, and viewer metadata in evidence. No login, no direct LinkedIn request. Right-click a LinkedIn URL node → **Fetch LinkedIn profile**; the Tool Card renders the profile inline and **Full profile** opens the complete dossier modal on the board (no browser tabs). On HTTP 429 the card shows the reason/reset time and a **Retry** button.
   - `display_name` pivoting: UA/RU transliteration, username pattern generator, context Google Dorks, `local_dumps`, and `github_commits`.
   - Nick variants generator (`core/norm.py`): right-click a `username` node and select **Generate nick variants** to add and scan similar handles.
   - Local `image` nodes save to `snapshots/<sha256>.<ext>`. The board sends zero external image requests on load.

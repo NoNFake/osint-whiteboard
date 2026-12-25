@@ -219,6 +219,20 @@
     #minimap canvas { width:100%; height:100%; display:block; }
     #minimapVp { position:absolute; left:0; top:0; border:1px solid #fafafa; background:rgba(250,250,250,0.12); pointer-events:none; will-change:transform; }
     .tool-card.scan-card { width:418px; background:#0d0d0f; border-color:#3f3f46; }
+    .tool-card.li-card { width:360px; }
+    .li-summary { font-size:10px; line-height:1.4; color:#d4d4d8; margin-top:4px; }
+    .li-top { display:flex; gap:8px; align-items:flex-start; margin-bottom:4px; }
+    .li-avatar { width:42px; height:42px; border-radius:4px; object-fit:cover; border:1px solid var(--line); flex-shrink:0; background:#0b0b0d; }
+    .li-name { font-weight:600; font-size:11px; color:#fafafa; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .li-headline { color:var(--muted); font-size:10px; line-height:1.3; }
+    .li-meta { font-size:9px; color:var(--muted); margin-top:2px; }
+    .li-row { margin-top:4px; white-space:pre-wrap; word-break:break-word; }
+    .li-label { color:var(--muted); font-size:9px; text-transform:uppercase; letter-spacing:.04em; }
+    .li-more { width:100%; margin-top:6px; }
+    .li-err { font-size:10px; color:var(--warn); margin:4px 0; line-height:1.35; word-break:break-word; }
+    .li-detail { font-size:11px; line-height:1.45; color:#d4d4d8; }
+    .li-detail h4 { margin:10px 0 4px; font-size:11px; color:#fafafa; }
+    .li-detail .item { white-space:pre-wrap; word-break:break-word; }
     .scan-embed { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; color:#e4e4e7; margin-top:6px; }
     .scan-embed .sw-head { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:6px; gap:8px; }
     .scan-embed .sw-big { font-size:20px; font-weight:700; color:#fafafa; line-height:1; }
@@ -430,6 +444,7 @@
       <button class="act" id="actCopyUrl">Copy URL</button>
       <div id="liQuick" style="display:none">
         <div class="sep"></div>
+        <button class="act" id="actLiFetch">Fetch LinkedIn profile</button>
         <button class="act" id="actLiExtractSlug">Extract LinkedIn slug</button>
         <button class="act" data-sub="subLiPassive">LinkedIn passive ▸</button>
         <div class="sub" id="subLiPassive"></div>
@@ -1299,6 +1314,105 @@ function attachDrag(el, kind, item) {
   };
 }
 
+// ---------- LinkedIn tool rendering (no external tabs) ----------
+function liAvatarFile(ev) {
+  const f = String(ev?.avatar_local_path || "").split("/").pop();
+  return /^[a-f0-9]{64}\.(png|jpg|jpeg|webp|gif|bin)$/.test(f) ? f : "";
+}
+function liObjText(v, keys) {
+  if (v == null) return "";
+  if (typeof v !== "object") return String(v);
+  return keys.map(k => v[k]).filter(x => x != null && String(x).trim()).map(String).join(" · ");
+}
+function liSummaryHtml(ev) {
+  const avatar = liAvatarFile(ev);
+  const meta = [
+    ev.location,
+    ev.followers != null ? `${ev.followers} followers` : "",
+    ev.connections != null ? `${ev.connections} connections` : "",
+  ].filter(Boolean).map(esc).join(" · ");
+  const exp = (ev.experience || []).map(e => esc(liObjText(e, ["company", "title", "dates"]))).filter(Boolean).slice(0, 2);
+  const edu = (ev.education || []).map(e => esc(liObjText(e, ["school", "degree", "dates"]))).filter(Boolean).slice(0, 2);
+  const skills = (ev.skills || []).map(s => typeof s === "string" ? s : (s?.name || "")).filter(Boolean);
+  const about = String(ev.about || "");
+  return `<div class="li-summary">
+      <div class="li-top">
+        ${avatar ? `<img class="li-avatar" draggable="false" src="/api/snapshots/${esc(avatar)}" alt="" loading="lazy" />` : ""}
+        <div style="min-width:0">
+          <div class="li-name">${esc(ev.name || "LinkedIn profile")}</div>
+          ${ev.headline ? `<div class="li-headline">${esc(ev.headline)}</div>` : ""}
+          ${meta ? `<div class="li-meta">${meta}</div>` : ""}
+        </div>
+      </div>
+      ${exp.length ? `<div class="li-row"><div class="li-label">Experience</div>${exp.join("<br>")}</div>` : ""}
+      ${edu.length ? `<div class="li-row"><div class="li-label">Education</div>${edu.join("<br>")}</div>` : ""}
+      ${skills.length ? `<div class="li-row"><div class="li-label">Skills</div>${esc(skills.slice(0, 8).join(", "))}${skills.length > 8 ? ` +${skills.length - 8}` : ""}</div>` : ""}
+      ${about ? `<div class="li-row"><div class="li-label">About</div>${esc(about.length > 240 ? about.slice(0, 240) + "…" : about)}</div>` : ""}
+      <button class="primary li-more" data-li-more="1">Full profile</button>
+    </div>`;
+}
+function liDetailHtml(ev, pivots = []) {
+  const avatar = liAvatarFile(ev);
+  const meta = [
+    ev.location,
+    ev.followers != null ? `${ev.followers} followers` : "",
+    ev.connections != null ? `${ev.connections} connections` : "",
+  ].filter(Boolean).map(esc).join(" · ");
+  const block = (title, rows) => rows.length
+    ? `<h4>${esc(title)} (${rows.length})</h4>` + rows.map(r => `<div class="item">${r}</div>`).join("")
+    : "";
+  const exp = (ev.experience || []).map(e => esc(liObjText(e, ["company", "title", "location", "dates"]))).filter(Boolean);
+  const edu = (ev.education || []).map(e => esc(liObjText(e, ["school", "degree", "fieldOfStudy", "dates"]))).filter(Boolean);
+  const skills = (ev.skills || []).map(s => esc(typeof s === "string" ? s : (s?.name || ""))).filter(Boolean);
+  const langs = (ev.languages || []).map(s => esc(liObjText(s, ["name", "language", "proficiency"]))).filter(Boolean);
+  const awards = (ev.awards || []).map(s => esc(liObjText(s, ["name", "title", "issuer", "date"]))).filter(Boolean);
+  const badges = (ev.badges || []).map(s => esc(liObjText(s, ["name", "title", "description"]))).filter(Boolean);
+  const posts = (ev.posts || []).map(p => {
+    const kind = esc(p?.kind || "post");
+    const pmeta = [p?.ago, p?.date].filter(Boolean).map(esc).join(" · ");
+    const txt = String(p?.text || "").trim();
+    const url = p?.url ? `<div class="muted mono" style="font-size:9px;white-space:normal;word-break:break-all">${esc(p.url)}</div>` : "";
+    return `<div class="muted" style="font-size:9px">${kind}${pmeta ? " · " + pmeta : ""}</div>${txt ? `<div>${esc(txt)}</div>` : ""}${url}`;
+  });
+  const similar = (ev.similar || []).map(s => esc(liObjText(s, ["name", "headline", "location", "url"]))).filter(Boolean);
+  const piv = (pivots || []).map(p => `<span class="chip">${esc(p.type)}: ${esc(p.value)}</span>`).join(" ");
+  return `
+    <strong>LinkedIn · ${esc(ev.name || ev.handle || "profile")}</strong>
+    <div class="li-detail">
+      <div class="li-top" style="margin-top:10px">
+        ${avatar ? `<img class="li-avatar" style="width:72px;height:72px" draggable="false" src="/api/snapshots/${esc(avatar)}" alt="" />` : ""}
+        <div style="min-width:0">
+          <div class="li-name" style="font-size:14px">${esc(ev.name || "")}</div>
+          ${ev.headline ? `<div class="li-headline">${esc(ev.headline)}</div>` : ""}
+          ${meta ? `<div class="li-meta">${meta}</div>` : ""}
+          ${ev.scraped_at ? `<div class="li-meta">scraped: ${esc(ev.scraped_at)}</div>` : ""}
+        </div>
+      </div>
+      ${ev.about ? `<h4>About</h4><div class="item">${esc(ev.about)}</div>` : ""}
+      ${block("Experience", exp)}
+      ${block("Education", edu)}
+      ${block("Skills", skills)}
+      ${block("Languages", langs)}
+      ${block("Awards", awards)}
+      ${block("Badges", badges)}
+      ${block("Activity", posts)}
+      ${block("Similar profiles", similar)}
+      ${piv ? `<h4>Pivots</h4><div class="chips">${piv}</div>` : ""}
+    </div>
+    <div class="row" style="justify-content:flex-end;margin:10px 0 0">
+      <button onclick="document.getElementById('modal').style.display='none'">Close</button>
+    </div>`;
+}
+function liErrorHtml(ev, parsed, job) {
+  const e = ev || {};
+  const viewer = e.viewer_error && typeof e.viewer_error === "object"
+    ? [e.viewer_error.code, e.viewer_error.message].filter(Boolean).join(": ")
+    : String(e.viewer_error || "");
+  const msg = [e.reason, viewer || (typeof parsed?.error === "string" ? parsed.error : "") || job.error || parsed?.status || "no data"]
+    .filter(Boolean).join(" · ");
+  const reset = e.rate_limit?.resetAt ? ` · reset ${e.rate_limit.resetAt}` : "";
+  return `<div class="li-err">${esc(msg)}${esc(reset)}</div><button class="primary li-more" data-li-retry="1">Retry</button>`;
+}
 function renderNodesAndTools() {
   nodesLayer.innerHTML = "";
   const toolJobs = visibleToolJobs();
@@ -1366,7 +1480,8 @@ function renderNodesAndTools() {
     const el = document.createElement("div");
     const live = liveScans.get(j.id);
     const isScan = j.tool === "username_scan";
-    el.className = "tool-card" + (isScan && live ? " scan-card" : "");
+    const isLi = j.tool === "linkedin";
+    el.className = "tool-card" + (isScan && live ? " scan-card" : "") + (isLi ? " li-card" : "");
     el.dataset.jobId = j.id;
     el.style.left = (j.x || 0) + "px";
     el.style.top = (j.y || 0) + "px";
@@ -1378,6 +1493,19 @@ function renderNodesAndTools() {
     const pivots = parsed?.pivots || [];
     const chips = pivots.slice(0, 8).map(p => `<span class="chip" title="${esc(p.value)}">${esc(p.type)}: ${esc(p.value)}</span>`).join("");
     const collapsed = collapsedJobs.has(j.id);
+    const liEv = isLi ? parsed?.evidence || null : null;
+    let structHtml;
+    if (isScan && live) {
+      structHtml = `<div class="scan-slot"></div>`;
+    } else if (isLi) {
+      if (parsed?.status === "found" && liEv) {
+        structHtml = liSummaryHtml(liEv) + (chips ? `<div class="chips" style="margin-top:6px">${chips}</div>` : "");
+      } else {
+        structHtml = parsed ? liErrorHtml(liEv, parsed, j) : `<div class="muted">${esc(j.error || "no data")}</div>`;
+      }
+    } else {
+      structHtml = chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${esc(j.error || "no pivots")}</div>`;
+    }
     el.innerHTML = `
       <div class="tool-head">
         <strong>${esc(j.tool)}</strong>
@@ -1391,9 +1519,28 @@ function renderNodesAndTools() {
       </div>
       ${tab === "raw"
         ? `<div class="raw-box">${esc((j.result_json || j.error || "{}").slice(0, 3000))}</div>`
-        : (isScan && live ? `<div class="scan-slot"></div>` : (chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${esc(j.error || "no pivots")}</div>`))}`;
+        : structHtml}`;
     if (tab !== "raw" && isScan && live) {
       el.querySelector(".scan-slot").appendChild(live.root);
+    }
+    if (isLi && tab !== "raw") {
+      const more = el.querySelector("[data-li-more]");
+      if (more) more.onclick = (ev) => { ev.stopPropagation(); openModal(liDetailHtml(liEv || {}, pivots)); };
+      const retry = el.querySelector("[data-li-retry]");
+      if (retry) retry.onclick = async (ev) => {
+        ev.stopPropagation();
+        const sn = state.nodes.find(n => n.id === j.node_id);
+        const value = sn?.value || j.normalized_value;
+        const type = sn?.type || "profile_url";
+        status("linkedin: retrying...");
+        try {
+          const res = await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: j.node_id, tool: "linkedin", type, value }) });
+          await loadCase();
+          status(`linkedin: ${res?.result?.status || res?.status || "done"}`);
+        } catch (err) {
+          status(`linkedin retry failed: ${err.message || err}`);
+        }
+      };
     }
     el.querySelectorAll("button[data-tab]").forEach(b => {
       b.onclick = (ev) => { ev.stopPropagation(); toolTab[j.id] = b.dataset.tab; renderAll(); };
@@ -2004,6 +2151,17 @@ function openNodeCtx(node, x, y) {
     $("subLiPassive").innerHTML = links.map(([name, url]) =>
       `<a class="act" style="display:block;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`
     ).join("");
+    $("actLiFetch").onclick = async () => {
+      hideMenus();
+      status("linkedin: fetching public profile...");
+      try {
+        const res = await api(`/api/cases/${caseId}/jobs`, { method: "POST", body: JSON.stringify({ node_id: node.id, tool: "linkedin", type: node.type, value: node.value }) });
+        await loadCase();
+        status(`linkedin: ${res?.result?.status || res?.status || "done"}`);
+      } catch (err) {
+        status(`linkedin: ${err.message || err}`);
+      }
+    };
     $("actLiExtractSlug").onclick = async () => {
       hideMenus();
       const res = await api(`/api/cases/${caseId}/nodes`, { method: "POST", body: JSON.stringify({ type: "username", value: cleanSlug }) });
