@@ -2859,6 +2859,35 @@ document.addEventListener("keydown", (e) => {
   const es = new EventSource("/api/events");
   es.onmessage = () => loadCase();
 })();
+window.addEventListener("paste", (e) => {
+  const tag = (document.activeElement?.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || document.activeElement?.isContentEditable) return;
+  if (!caseId) return;
+  const items = e.clipboardData?.items || [];
+  const imgItem = [...items].find(it => it.kind === "file" && it.type.startsWith("image/"));
+  if (!imgItem) return;
+  const blob = imgItem.getAsFile();
+  if (!blob) return;
+  e.preventDefault();
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const vw = viewport.clientWidth || window.innerWidth || 1280;
+    const vh = viewport.clientHeight || window.innerHeight || 720;
+    const x = (vw / 2 - vx) / vz - 100;
+    const y = (vh / 2 - vy) / vz - 60;
+    try {
+      const res = await api(`/api/cases/${caseId}/image/paste`, {
+        method: "POST",
+        body: JSON.stringify({ image_b64: String(reader.result || ""), x, y }),
+      });
+      await loadCase();
+      status(`pasted image ${res.sha256.slice(0, 8)}`);
+    } catch (err) {
+      status(`paste error: ${err.message}`);
+    }
+  };
+  reader.readAsDataURL(blob);
+});
 </script>
 </body>
 </html>
