@@ -4,8 +4,7 @@
     "url",
     "username"
   ],
-  "mode": "byok",
-  "env_key": "INSTAGRAM_SESSIONID",
+  "mode": "pure_osint",
   "execution": "serial",
   "cache_ttl": 86400,
   "timeout": 1800
