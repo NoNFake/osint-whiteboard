@@ -454,6 +454,99 @@ def extract_leetcode_profile(client: httpx.Client, vault_dir: Path, username: st
     return True
 
 
+def extract_faceit_profile(client: httpx.Client, vault_dir: Path, nickname: str) -> bool:
+    """Public FACEIT users API extractor (games, elo, Steam64, avatar pHash, friends)."""
+    api_url = f"https://www.faceit.com/api/users/v1/nicknames/{quote(nickname, safe='')}"
+    r = client.get(api_url, timeout=12)
+    if r.status_code == 404:
+        emit("faceit_api", "not_found", "medium", {"url": api_url, "http_status": 404})
+        return True
+    if r.status_code != 200:
+        return False
+    try:
+        data = r.json().get("payload") or {}
+    except Exception:
+        return False
+    if not data.get("id"):
+        return False
+
+    digest, vpath = save_vault(vault_dir, r.content)
+    pivots, add = make_pivot_adder()
+    nick = data.get("nickname") or nickname
+    country = (data.get("country") or "").upper()
+    if country:
+        add("location", country)
+
+    steam = (data.get("platforms") or {}).get("steam") or {}
+    steam64 = str(steam.get("id64") or "").strip()
+    steam_nick = str(steam.get("nickname") or "").strip()
+    if steam64:
+        add("profile_url", f"https://steamcommunity.com/profiles/{steam64}", "SAME_AS")
+    if steam_nick and steam_nick.lower() != nick.lower():
+        add("username", steam_nick, "SAME_AS")
+
+    games_out: dict[str, dict] = {}
+    for gname, gdata in (data.get("games") or {}).items():
+        if not isinstance(gdata, dict):
+            continue
+        games_out[gname] = {
+            "elo": gdata.get("faceit_elo"),
+            "level": gdata.get("skill_level"),
+            "region": gdata.get("region"),
+            "game_id": gdata.get("game_id"),
+            "game_name": gdata.get("game_name"),
+        }
+        add("url", f"https://www.faceit.com/en/players/{quote(nick, safe='')}/stats/{gname}", "MENTIONED_IN")
+
+    friend_ids = list(data.get("friends") or [])
+    friends_out: list[dict] = []
+    for fid in friend_ids[:15]:
+        try:
+            fr = client.get(f"https://www.faceit.com/api/users/v1/users/{quote(str(fid), safe='')}", timeout=8)
+            if fr.status_code != 200:
+                continue
+            fp = fr.json().get("payload") or {}
+            fnick = fp.get("nickname")
+            if not fnick:
+                continue
+            f_steam = ((fp.get("platforms") or {}).get("steam") or {}).get("id64")
+            f_elo = ((fp.get("games") or {}).get("cs2") or (fp.get("games") or {}).get("csgo") or {}).get("faceit_elo")
+            friends_out.append({
+                "id": fp.get("id"),
+                "nickname": fnick,
+                "country": (fp.get("country") or "").upper() or None,
+                "elo": f_elo,
+                "steam64": f_steam,
+            })
+            add("profile_url", f"https://www.faceit.com/en/players/{quote(fnick, safe='')}", "MENTIONED_IN")
+            add("username", fnick, "MENTIONED_IN")
+        except Exception:
+            continue
+
+    avatar_info = archive_avatar(client, vault_dir, data["avatar"], add) if data.get("avatar") else {}
+    emit("faceit_api", "found", "high", {
+        "url": f"https://www.faceit.com/en/players/{quote(nick, safe='')}",
+        "api_url": api_url,
+        "faceit_id": data.get("id"),
+        "nickname": nick,
+        "country": country or None,
+        "created_at": data.get("created_at"),
+        "memberships": data.get("memberships") or [],
+        "steam_id": steam.get("id"),
+        "steam_id64": steam64 or None,
+        "games": games_out,
+        "friends_total": len(friend_ids),
+        "friends": friends_out,
+        "note": "Detailed match stats API is Cloudflare-gated; stats link emitted for manual view.",
+        "vault_path": vpath,
+        "sha256": digest,
+        "valid_from": data.get("created_at") or now(),
+        "valid_to": None,
+        **avatar_info,
+    }, pivots[:50])
+    return True
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("value")
@@ -485,6 +578,11 @@ def main() -> None:
             if host == "twitch.tv" and len(path_parts) == 1:
                 if extract_twitch_profile(client, vault_dir, path_parts[0]):
                     return
+            if host == "faceit.com" and "players" in path_parts:
+                idx = path_parts.index("players")
+                if idx + 1 < len(path_parts):
+                    if extract_faceit_profile(client, vault_dir, path_parts[idx + 1]):
+                        return
             # LinkedIn requires login/anti-bot verification — never bypass; return legitimate manual/archive links
             if host == "linkedin.com":
                 pivots, add = make_pivot_adder()
