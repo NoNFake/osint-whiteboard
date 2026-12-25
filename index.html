@@ -475,7 +475,7 @@
       <button class="act" data-conf="medium"><span class="dot" style="background:#71717a"></span>Medium</button>
       <button class="act" data-conf="low"><span class="dot" style="background:var(--warn)"></span>Low</button>
     </div>
-    <button class="act" data-sub="subMakeCluster">Make a cluster ▸</button>
+    <button class="act" data-sub="subMakeCluster">Make a cluster (Ctrl+G) ▸</button>
     <div class="sub" id="subMakeCluster">
       <input id="clName" placeholder="Cluster name" style="width:100%;margin-bottom:5px" />
       <div class="row">
@@ -2524,13 +2524,37 @@ $("subConf").querySelectorAll("button[data-conf]").forEach(b => {
     await loadCase();
   };
 });
+async function createCluster(ids, name, color) {
+  if (!name || !ids.length) return;
+  const cl = await api(`/api/cases/${caseId}/clusters`, { method: "POST", body: JSON.stringify({ name, color }) });
+  for (const id of ids) await api(`/api/nodes/${id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: cl.id }) });
+  await loadCase();
+}
+function openMakeClusterModal(ids) {
+  openModal(`
+    <strong>Make a cluster (${ids.length})</strong>
+    <div class="row" style="margin:10px 0 0">
+      <input id="mClName" placeholder="Cluster name" style="flex:1" />
+      <input id="mClColor" type="color" value="${esc($("clColor").value)}" style="width:36px;padding:1px" />
+      <button id="mClOk" class="primary">Create</button>
+    </div>
+  `);
+  const inp = $("mClName");
+  const go = async () => {
+    const name = inp.value.trim();
+    if (!name) return;
+    closeModal();
+    await createCluster(ids, name, $("mClColor").value);
+  };
+  $("mClOk").onclick = go;
+  inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") closeModal(); };
+  inp.focus();
+}
 $("clCreateBtn").onclick = async () => {
   const name = $("clName").value.trim();
   if (!name) return;
-  const ids = selectedNodeIds(ctxNode);
-  const cl = await api(`/api/cases/${caseId}/clusters`, { method: "POST", body: JSON.stringify({ name, color: $("clColor").value }) });
-  for (const id of ids) await api(`/api/nodes/${id}`, { method: "PATCH", body: JSON.stringify({ cluster_id: cl.id }) });
-  $("clName").value = ""; hideMenus(); await loadCase();
+  $("clName").value = ""; hideMenus();
+  await createCluster(selectedNodeIds(ctxNode), name, $("clColor").value);
 };
 $("actRemoveCluster").onclick = async () => {
   const ids = selectedNodeIds(ctxNode);
@@ -2829,6 +2853,13 @@ document.addEventListener("keydown", async (e) => {
     tvy = cy - (cy - tvy) * (nz / tvz);
     tvz = nz;
     startCamLerp();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g" && !typing) {
+    e.preventDefault();
+    const ids = selectedNodeIds(null);
+    if (!ids.length) { status("select nodes to cluster"); return; }
+    hideMenus();
+    openMakeClusterModal(ids);
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) {
     e.preventDefault();
