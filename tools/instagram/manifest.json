@@ -1,0 +1,8 @@
+{
+  "accepts": ["profile_url", "url", "username"],
+  "mode": "byok",
+  "env_key": "INSTAGRAM_SESSIONID",
+  "execution": "serial",
+  "cache_ttl": 86400,
+  "timeout": 600
+}

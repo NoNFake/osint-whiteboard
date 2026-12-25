@@ -220,6 +220,15 @@
     #minimapVp { position:absolute; left:0; top:0; border:1px solid #fafafa; background:rgba(250,250,250,0.12); pointer-events:none; will-change:transform; }
     .tool-card.scan-card { width:418px; background:#0d0d0f; border-color:#3f3f46; }
     .tool-card.li-card { width:360px; }
+    .tool-card.ig-card { width:360px; }
+    .ig-summary { font-size:10px; line-height:1.4; color:#d4d4d8; margin-top:4px; }
+    .ig-title { font-weight:600; font-size:12px; color:#fafafa; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ig-note { color:var(--muted); font-size:10px; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ig-actions { display:flex; gap:6px; margin-top:7px; }
+    .ig-actions button { flex:1; margin-top:0; }
+    .ig-list-tools { display:flex; gap:6px; align-items:center; margin:8px 0 4px; }
+    .ig-list-box { max-height:48vh; overflow:auto; margin-top:4px; }
+    .ig-list-box .item { white-space:normal; word-break:break-word; }
     @keyframes toolReveal { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
     @keyframes toolPulse { 0%,100% { opacity:.35; } 50% { opacity:.85; } }
     .tool-card.tool-reveal { animation:toolReveal .32s cubic-bezier(.2,.7,.2,1) both; }
@@ -454,6 +463,12 @@
         <button class="act" data-sub="subLiPassive">LinkedIn passive ▸</button>
         <div class="sub" id="subLiPassive"></div>
       </div>
+      <div id="igQuick" style="display:none">
+        <div class="sep"></div>
+        <button class="act" id="actIgFetch">Fetch IG followers + following</button>
+        <button class="act" data-sub="subIgPassive">Instagram links ▸</button>
+        <div class="sub" id="subIgPassive"></div>
+      </div>
     </div>
     <div id="nameQuick" style="display:none">
       <div class="sep"></div>
@@ -503,7 +518,7 @@
   <div id="modal"><div class="box" id="modalBox"></div></div>
 
 <script>
-const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","SAME_AS","SAME_AVATAR","CONTRADICTS"];
+const EDGE_TYPES = ["REGISTERED_WITH","RESOLVES_TO","TRANSFERRED_TO","MENTIONED_IN","MEMBER_OF","FOLLOWS","FOLLOWED_BY","SAME_AS","SAME_AVATAR","CONTRADICTS"];
 const ENTITY_TYPES = ["username","email","phone","profile_url","url","domain","ip","tg_id","vk_id","display_name","person","company","location","image","btc","eth","trc20","ton","restricted","note"];
 const activeEdges = new Set(EDGE_TYPES);
 let caseId = null, tools = [], jobs = [];
@@ -1514,6 +1529,96 @@ function liErrorHtml(ev, parsed, job) {
   const reset = e.rate_limit?.resetAt ? ` · reset ${e.rate_limit.resetAt}` : "";
   return `<div class="li-err">${esc(msg)}${esc(reset)}</div><button class="primary li-more" data-li-retry="1">Retry</button>`;
 }
+// ---------- Instagram audience rendering ----------
+const IG_SKIP_PATHS = new Set(["p", "reel", "reels", "stories", "explore", "accounts", "direct", "tv"]);
+function igHandleFromNode(n) {
+  if (n.type === "username") {
+    const h = String(n.value || "").replace(/^@/, "").trim();
+    return /^[A-Za-z0-9._]{1,30}$/.test(h) && h.toLowerCase() !== "undefined" ? h : "";
+  }
+  const m = String(n.value || "").match(/instagram\.com\/([A-Za-z0-9_.]+)/i);
+  if (!m || IG_SKIP_PATHS.has(m[1].toLowerCase())) return "";
+  return m[1];
+}
+function toolAllowedOnNode(name, n) {
+  if (name === "linkedin") return /linkedin\.com\/in\//i.test(String(n.value || ""));
+  if (name === "instagram") return !!igHandleFromNode(n);
+  return true;
+}
+function igSummaryHtml(ev) {
+  const u = String(ev.username || "").replace(/^@/, "");
+  const meta = [
+    ev.follower_count != null ? `${ev.follower_count} followers` : null,
+    ev.following_count != null ? `${ev.following_count} following` : null,
+    ev.is_verified ? "verified" : null,
+    ev.is_private ? "private" : null,
+  ].filter(Boolean).map(esc).join(" · ");
+  const fN = ev.followers_fetched ?? 0;
+  const gN = ev.following_fetched ?? 0;
+  const notes = [
+    ev.followers_complete === false ? (ev.followers_error ? `followers: ${ev.followers_error}` : "followers: partial") : null,
+    ev.following_complete === false ? (ev.following_error ? `following: ${ev.following_error}` : "following: partial") : null,
+    ev.followers_stopped_reason ? `followers stop: ${ev.followers_stopped_reason}` : null,
+    ev.following_stopped_reason ? `following stop: ${ev.following_stopped_reason}` : null,
+  ].filter(Boolean).map(esc).join(" · ");
+  return `<div class="ig-summary">
+    <div class="ig-title">@${esc(u)}${ev.full_name && ev.full_name !== ev.username ? ` <span class="muted" style="font-weight:400">${esc(ev.full_name)}</span>` : ""}</div>
+    ${meta ? `<div class="li-meta">${meta}</div>` : ""}
+    ${ev.biography ? `<div class="ig-note">${esc(String(ev.biography).slice(0, 220))}</div>` : ""}
+    <div class="li-meta">fetched: ${fN} followers${ev.followers_complete ? "" : " (partial)"} · ${gN} following${ev.following_complete ? "" : " (partial)"}</div>
+    ${notes ? `<div class="li-err">${notes}</div>` : ""}
+    <div class="ig-actions">
+      <button class="primary" data-ig-list="followers" ${ev.followers_sha256 ? "" : "disabled"}>Followers (${fN})</button>
+      <button class="primary" data-ig-list="following" ${ev.following_sha256 ? "" : "disabled"}>Following (${gN})</button>
+    </div>
+  </div>`;
+}
+function igErrorHtml(parsed, job) {
+  const ev = parsed?.evidence || {};
+  const msg = [ev.reason, ev.error, typeof parsed?.error === "string" ? parsed.error : "", job.error]
+    .filter(Boolean).join(" · ");
+  const hint = ev.hint || (ev.reason === "login_required" ? "INSTAGRAM_SESSIONID missing, invalid or expired" : "");
+  return `<div class="li-err">${esc(msg || "no data")}${hint ? ` · ${esc(hint)}` : ""}</div>
+    <button class="primary li-more" data-ig-retry="1">Retry</button>`;
+}
+async function openIgListModal(ev, kind) {
+  const label = kind === "followers" ? "Followers" : "Following";
+  const sha = kind === "followers" ? ev.followers_sha256 : ev.following_sha256;
+  if (!sha) {
+    openModal(`<strong>@${esc(ev.username || "")} · ${esc(label)}</strong>
+      <div class="muted" style="margin:8px 0">no list saved</div>
+      <div class="row" style="justify-content:flex-end;margin-bottom:0"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>`);
+    return;
+  }
+  openModal(`<strong>@${esc(ev.username || "")} · ${esc(label)}</strong>
+    <div class="muted" id="igListCount" style="margin:4px 0">loading...</div>
+    <div class="ig-list-tools"><input id="igListQuery" placeholder="filter username / name" style="flex:1" /></div>
+    <div id="igListBox" class="ig-list-box"></div>
+    <div class="row" style="justify-content:flex-end;margin:8px 0 0"><button onclick="document.getElementById('modal').style.display='none'">Close</button></div>`);
+  let users = [];
+  try {
+    const r = await fetch(`/api/vault/${sha}?raw=1`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    users = await r.json();
+  } catch (err) {
+    if ($("igListCount")) $("igListCount").textContent = `list load failed: ${err.message || err}`;
+    return;
+  }
+  const render = () => {
+    if (!$("igListQuery") || !$("igListBox")) return;
+    const q = ($("igListQuery").value || "").trim().toLowerCase();
+    const rows = users.filter(u => !q
+      || String(u.username || "").toLowerCase().includes(q)
+      || String(u.full_name || "").toLowerCase().includes(q));
+    $("igListCount").textContent = `${rows.length} of ${users.length} accounts${q ? " (filtered)" : ""}`;
+    $("igListBox").innerHTML = rows.map(u => {
+      const flags = [u.is_verified ? "verified" : "", u.is_private ? "private" : ""].filter(Boolean).join(" · ");
+      return `<div class="item"><strong>@${esc(u.username || "")}</strong>${u.full_name ? ` <span class="muted">${esc(u.full_name)}</span>` : ""}${flags ? ` <span class="muted" style="font-size:9px">${esc(flags)}</span>` : ""}</div>`;
+    }).join("") || `<div class="muted">no matches</div>`;
+  };
+  $("igListQuery").oninput = render;
+  render();
+}
 function renderNodesAndTools() {
   nodesLayer.innerHTML = "";
   const toolJobs = visibleToolJobs();
@@ -1583,10 +1688,11 @@ function renderNodesAndTools() {
     const live = liveScans.get(j.id);
     const isScan = j.tool === "username_scan";
     const isLi = j.tool === "linkedin";
+    const isIg = j.tool === "instagram";
     const isPending = !!j._pending;
     const isReveal = !isPending && justRevealedJobs.has(j.id);
     if (isReveal) justRevealedJobs.delete(j.id);
-    el.className = "tool-card" + (isScan && live ? " scan-card" : "") + (isLi ? " li-card" : "") + (isReveal ? " tool-reveal" : "");
+    el.className = "tool-card" + (isScan && live ? " scan-card" : "") + (isLi ? " li-card" : "") + (isIg ? " ig-card" : "") + (isReveal ? " tool-reveal" : "");
     el.dataset.jobId = j.id;
     el.style.left = (j.x || 0) + "px";
     el.style.top = (j.y || 0) + "px";
@@ -1622,6 +1728,7 @@ function renderNodesAndTools() {
     const chips = pivots.slice(0, 8).map(p => `<span class="chip" title="${esc(p.value)}">${esc(p.type)}: ${esc(p.value)}</span>`).join("");
     const collapsed = collapsedJobs.has(j.id);
     const liEv = isLi ? parsed?.evidence || null : null;
+    const igEv = isIg ? parsed?.evidence || null : null;
     let structHtml;
     if (isScan && live) {
       structHtml = `<div class="scan-slot"></div>`;
@@ -1630,6 +1737,12 @@ function renderNodesAndTools() {
         structHtml = liSummaryHtml(liEv) + (chips ? `<div class="chips" style="margin-top:6px">${chips}</div>` : "");
       } else {
         structHtml = parsed ? liErrorHtml(liEv, parsed, j) : `<div class="muted">${esc(j.error || "no data")}</div>`;
+      }
+    } else if (isIg) {
+      if (parsed?.status === "found" && igEv) {
+        structHtml = igSummaryHtml(igEv);
+      } else {
+        structHtml = parsed ? igErrorHtml(parsed, j) : `<div class="muted">${esc(j.error || "no data")}</div>`;
       }
     } else {
       structHtml = chips ? `<div class="chips">${chips}</div>` : `<div class="muted">${esc(j.error || "no pivots")}</div>`;
@@ -1665,6 +1778,24 @@ function renderNodesAndTools() {
         } catch (err) {
           renderAll();
           status(`linkedin retry failed: ${err.message || err}`);
+        }
+      };
+    }
+    if (isIg && tab !== "raw") {
+      el.querySelectorAll("[data-ig-list]").forEach(b => {
+        b.onclick = (ev) => { ev.stopPropagation(); openIgListModal(igEv || {}, b.dataset.igList); };
+      });
+      const retry = el.querySelector("[data-ig-retry]");
+      if (retry) retry.onclick = async (ev) => {
+        ev.stopPropagation();
+        const sn = state.nodes.find(n => n.id === j.node_id);
+        try {
+          const res = await runToolWithLoadingCard(sn, "instagram", { nodeId: j.node_id, type: sn?.type || "profile_url", value: sn?.value || j.normalized_value, x: j.x, y: j.y });
+          await loadCase();
+          status(`instagram: ${res?.result?.status || res?.status || "done"}`);
+        } catch (err) {
+          renderAll();
+          status(`instagram retry failed: ${err.message || err}`);
         }
       };
     }
@@ -2216,11 +2347,8 @@ function openNodeCtx(node, x, y) {
       ? `<button class="act" id="runMatrixScanBtn" style="color:#fafafa;font-weight:600">Matrix scan (curl_cffi)${uNodes.length > 1 ? ` (${uNodes.length})` : ""}</button><div class="sep"></div>`
       : "";
     $("subCheck").innerHTML = matrixBtn + (compat.length
-      ? compat.filter(t => {
-          if (t.name !== "linkedin") return true;
-          return targetNodes.some(n => (t.accepts || []).includes(n.type) && /linkedin\.com\/in\//i.test(String(n.value || "")));
-        }).map(t => {
-          const matching = targetNodes.filter(n => (t.accepts || []).includes(n.type) && (t.name !== "linkedin" || /linkedin\.com\/in\//i.test(String(n.value || ""))));
+      ? compat.filter(t => targetNodes.some(n => (t.accepts || []).includes(n.type) && toolAllowedOnNode(t.name, n))).map(t => {
+          const matching = targetNodes.filter(n => (t.accepts || []).includes(n.type) && toolAllowedOnNode(t.name, n));
           const noKey = t.configured === false;
           const ran = matching.length > 0 && matching.every(n => jobs.some(j => j.node_id === n.id && j.tool === t.name && j.status === "done" && j.result_status !== "unknown"));
           const cntTag = isBulk ? ` <span class="muted">(${matching.length})</span>` : "";
@@ -2244,7 +2372,7 @@ function openNodeCtx(node, x, y) {
           const accepts = toolObj?.accepts || [];
           for (const tn of targetNodes) {
             if (!accepts.includes(tn.type)) continue;
-            if (toolName === "linkedin" && !/linkedin\.com\/in\//i.test(String(tn.value || ""))) continue;
+            if (!toolAllowedOnNode(toolName, tn)) continue;
             try {
               await runToolWithLoadingCard(tn, toolName);
             } catch (err) {
@@ -2293,6 +2421,37 @@ function openNodeCtx(node, x, y) {
     };
   } else {
     $("liQuick").style.display = "none";
+  }
+  const igUser = (node.type === "profile_url" || node.type === "url") ? igHandleFromNode(node) : "";
+  if (igUser) {
+    const qIg = encodeURIComponent(`site:instagram.com "${igUser}"`);
+    $("igQuick").style.display = "block";
+    $("subIgPassive").innerHTML = [
+      ["Followers page", `https://www.instagram.com/${encodeURIComponent(igUser)}/followers/`],
+      ["Following page", `https://www.instagram.com/${encodeURIComponent(igUser)}/following/`],
+      ["Google mentions", `https://www.google.com/search?q=${qIg}`],
+      ["Wayback", `https://web.archive.org/web/*/instagram.com/${encodeURIComponent(igUser)}*`],
+    ].map(([name, url]) =>
+      `<a class="act" style="display:block;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`
+    ).join("");
+    $("actIgFetch").onclick = async () => {
+      hideMenus();
+      const igTool = tools.find(x => x.name === "instagram");
+      if (igTool && igTool.configured === false) {
+        status("instagram: set INSTAGRAM_SESSIONID and restart the server");
+        return;
+      }
+      try {
+        const res = await runToolWithLoadingCard(node, "instagram");
+        await loadCase();
+        status(`instagram: ${res?.result?.status || res?.status || "done"}`);
+      } catch (err) {
+        renderAll();
+        status(`instagram: ${err.message || err}`);
+      }
+    };
+  } else {
+    $("igQuick").style.display = "none";
   }
   $("nameQuick").style.display = (node.type === "display_name" || node.type === "person" || node.type === "company") ? "block" : "none";
   $("usernameQuick").style.display = (!isBulk && (node.type === "username" || (node.type === "display_name" && /^@?[a-zA-Z0-9_.\-]{2,64}$/.test(String(node.value || "").trim())))) ? "block" : "none";
