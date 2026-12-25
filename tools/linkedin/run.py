@@ -168,8 +168,8 @@ def fetch_translate(slug: str) -> tuple[int, bytes, str]:
     url = TRANSLATE_URL.format(slug=quote(slug, safe=""))
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"})
     try:
-        with opener().open(req, timeout=30) as resp:
-            return resp.status, resp.read(), ""
+        with opener().open(req, timeout=20) as resp:
+            return resp.status, resp.read(3_000_000), ""
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read(), ""
     except Exception as exc:
@@ -402,7 +402,7 @@ def lookup(value: str, vault_dir: Path) -> dict:
     raw = b""
     net_error = ""
     try:
-        with opener().open(req, timeout=45) as resp:
+        with opener().open(req, timeout=25) as resp:
             http_status = resp.status
             raw = resp.read()
     except urllib.error.HTTPError as exc:
