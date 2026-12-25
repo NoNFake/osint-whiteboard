@@ -1,0 +1,7 @@
+{
+  "accepts": ["profile_url", "url"],
+  "mode": "pure_osint",
+  "execution": "serial",
+  "cache_ttl": 86400,
+  "timeout": 60
+}
